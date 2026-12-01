@@ -282,12 +282,34 @@ def add_task(conn: sqlite3.Connection, code: str, title: str, interval_days: int
     if not 1 <= interval <= 3660:
         raise LogError("Interval must be between 1 and 3660 days.")
     last = parse_day(last_done, "Last done").isoformat() if (last_done or "").strip() else None
+    if _tasks_called(conn, equipment["id"], title):
+        raise LogError(f"{equipment['code']} already has a task called '{title}'.")
     with conn:
         cur = conn.execute(
             "INSERT INTO maintenance_task (equipment_id, title, interval_days, last_done) VALUES (?, ?, ?, ?)",
             (equipment["id"], title, interval, last),
         )
     return int(cur.lastrowid or 0)
+
+
+def _tasks_called(conn: sqlite3.Connection, equipment_id: int, title: str) -> list[sqlite3.Row]:
+    rows = conn.execute("SELECT id, title FROM maintenance_task WHERE equipment_id = ?", (equipment_id,)).fetchall()
+    return [row for row in rows if row["title"].strip().casefold() == title.strip().casefold()]
+
+
+def find_task(conn: sqlite3.Connection, code: str, title: str) -> int:
+    """The id of the task with this title on this equipment (case and outer spaces ignored)."""
+    equipment = get_equipment(conn, code)
+    title = (title or "").strip()
+    found = _tasks_called(conn, equipment["id"], title)
+    if not found:
+        names = [row["title"] for row in conn.execute(
+            "SELECT title FROM maintenance_task WHERE equipment_id = ? ORDER BY title", (equipment["id"],)
+        )]  # fmt: skip
+        raise LogError(f"{equipment['code']} has no task '{title}'. Tasks: " + ("; ".join(names) if names else "none"))
+    if len(found) > 1:
+        raise LogError(f"{equipment['code']} has {len(found)} tasks called '{title}'; record it in the web app.")
+    return int(found[0]["id"])
 
 
 def complete_task(

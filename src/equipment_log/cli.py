@@ -48,6 +48,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--every", type=int, required=True, metavar="DAYS")
     p.add_argument("--last-done", default="", metavar="YYYY-MM-DD")
 
+    p = sub.add_parser("done", help="record that a maintenance task was done")
+    p.add_argument("code")
+    p.add_argument("title", help="task title as listed by due (case does not matter)")
+    p.add_argument("--on", default="", metavar="YYYY-MM-DD", help="day it was done (default: today)")
+    p.add_argument("--by", required=True, metavar="STAFF", help="staff ID of who did it, for example M-201")
+    p.add_argument("--notes", default="")
+
     p = sub.add_parser("due", help="list maintenance due soon; exit 2 when something is overdue")
     p.add_argument("--days", type=int, default=7, help="look ahead this many days (default 7)")
     p.add_argument("--today", type=_day, default=None, help=argparse.SUPPRESS)
@@ -119,6 +126,15 @@ def _run(args: argparse.Namespace) -> int:
     if args.command == "task":
         store.add_task(conn, args.code, args.title, args.every, args.last_done)
         print(f"{args.code}: task added")
+        return 0
+
+    if args.command == "done":
+        task_id = store.find_task(conn, args.code, args.title)
+        now = datetime.now()
+        day = store.parse_day(args.on, "--on") if args.on else now.date()
+        store.complete_task(conn, task_id, day, args.by, args.notes, now)
+        task = next(t for t in store.tasks_for(conn, args.code, now.date()) if t.task_id == task_id)
+        print(f"{task.code}: {task.title} done on {day}, next due {task.due_on}")
         return 0
 
     if args.command == "due":
