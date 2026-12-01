@@ -79,6 +79,10 @@ def _run(args: argparse.Namespace) -> int:
         print(f"{args.db}: " + (f"applied {', '.join(applied)}" if applied else "already up to date"))
         return 0
 
+    # sqlite3 would create an empty file, and a cron job with a wrong path would report nothing due.
+    if not os.path.exists(args.db):
+        raise store.LogError(f"no database at {args.db}; run 'equipment-log --db {args.db} init' first.")
+
     if args.command == "serve":
         import uvicorn
 
