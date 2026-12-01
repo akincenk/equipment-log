@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "equipment-log"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Pre-use checks, scheduled maintenance and out-of-service flags for shared equipment, in a small web app."
 readme = "README.md"
 license = "MIT"
