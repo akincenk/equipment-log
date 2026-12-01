@@ -170,3 +170,23 @@ def test_done_on_cannot_be_in_the_future(conn):
     task = store.add_task(conn, "FL-03", "Service", 90)
     with pytest.raises(store.LogError, match="future"):
         store.complete_task(conn, task, "2026-11-24", "M-201", "", NOW)
+
+
+def test_task_titles_are_unique_per_equipment(conn):
+    store.add_task(conn, "FL-03", "Thorough examination", 365)
+    with pytest.raises(store.LogError, match="already has a task"):
+        store.add_task(conn, "fl-03", "  thorough EXAMINATION ", 365)
+    store.add_task(conn, "LD-01", "Thorough examination", 365)  # other equipment is fine
+
+
+def test_find_task_by_title(conn):
+    task = store.add_task(conn, "FL-03", "Thorough examination", 365)
+    assert store.find_task(conn, "fl-03", " thorough examination") == task
+    with pytest.raises(store.LogError, match="FL-03 has no task 'Load test'. Tasks: Thorough examination"):
+        store.find_task(conn, "FL-03", "Load test")
+    # Databases from before titles were unique can still hold two with the same title.
+    with conn:
+        conn.execute("INSERT INTO maintenance_task (equipment_id, title, interval_days) SELECT equipment_id, title, 30"
+                     " FROM maintenance_task WHERE id = ?", (task,))  # fmt: skip
+    with pytest.raises(store.LogError, match="2 tasks called"):
+        store.find_task(conn, "FL-03", "Thorough examination")

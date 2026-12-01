@@ -61,7 +61,8 @@ equipment-log --db demo.db serve
 | `init` | create the database or apply new migrations |
 | `checklists FILE.toml` | load or replace checklists |
 | `add CODE NAME KIND [--location]` | add equipment (codes are stored in upper case) |
-| `task CODE TITLE --every DAYS [--last-done DATE]` | add a scheduled maintenance task |
+| `task CODE TITLE --every DAYS [--last-done DATE]` | add a scheduled maintenance task (titles are unique per equipment) |
+| `done CODE TITLE --by STAFF [--on DATE] [--notes]` | record that a task was done (title as `due` lists it; same rules as the web form) |
 | `due [--days 7]` | list tasks due soon; exit code 2 if anything is overdue |
 | `export [--since] [--until] [-o FILE]` | pre-use checks as CSV (default: last 30 days) |
 | `serve [--host] [--port]` | run the web app (default 127.0.0.1:8000) |

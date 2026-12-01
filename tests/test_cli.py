@@ -45,3 +45,24 @@ def test_missing_database_is_refused(tmp_path, capsys):
         assert main(["--db", str(db), *argv]) == 1
         assert "run 'equipment-log --db" in capsys.readouterr().err
     assert not db.exists()
+
+
+def test_done_records_a_task(tmp_path, capsys):
+    db = str(tmp_path / "cli.db")
+    main(["--db", db, "init"])
+    main(["--db", db, "add", "FL-04", "Reach truck 4", "forklift"])
+    main(["--db", db, "task", "FL-04", "Thorough examination", "--every", "365"])
+    capsys.readouterr()
+    argv = ["--db", db, "done", "fl-04", "thorough examination", "--on", "2026-11-02", "--by", "M-201"]
+    assert main([*argv, "--notes", "Paper record"]) == 0
+    assert capsys.readouterr().out == "FL-04: Thorough examination done on 2026-11-02, next due 2027-11-02\n"
+    # A late paper record for an older date does not move the due date back.
+    assert main([*argv[:-4], "--on", "2026-10-01", "--by", "M-202"]) == 0
+    assert "next due 2027-11-02" in capsys.readouterr().out
+    assert main(["--db", db, "due", "--today", "2026-11-23"]) == 0
+    assert main([*argv[:-4], "--on", "2999-01-01", "--by", "M-201"]) == 1
+    assert "cannot be in the future" in capsys.readouterr().err
+    assert main([*argv[:-4], "--by", "Jane Doe"]) == 1
+    assert "Staff ID" in capsys.readouterr().err
+    assert main(["--db", db, "done", "FL-04", "Load test", "--by", "M-201"]) == 1
+    assert "has no task 'Load test'" in capsys.readouterr().err
