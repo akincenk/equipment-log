@@ -29,6 +29,7 @@ def test_cli_flow(tmp_path, capsys):
 
 def test_cli_errors(tmp_path, capsys):
     db = str(tmp_path / "cli.db")
+    assert main(["--db", db, "init"]) == 0
     assert main(["--db", db, "add", "FL 03", "x", "forklift"]) == 1
     assert "Code must be" in capsys.readouterr().err
     bad = tmp_path / "bad.toml"
@@ -36,3 +37,11 @@ def test_cli_errors(tmp_path, capsys):
     assert main(["--db", db, "checklists", str(bad)]) == 1
     assert "bad.toml" in capsys.readouterr().err
     assert main(["--db", db, "checklists", str(tmp_path / "missing.toml")]) == 1
+
+
+def test_missing_database_is_refused(tmp_path, capsys):
+    db = tmp_path / "typo.db"
+    for argv in (["due"], ["export"], ["add", "FL-03", "Reach truck 3", "forklift"], ["serve"]):
+        assert main(["--db", str(db), *argv]) == 1
+        assert "run 'equipment-log --db" in capsys.readouterr().err
+    assert not db.exists()

@@ -44,7 +44,7 @@ equipment-log --db site.db task FL-03 "Thorough examination" --every 365 --last-
 equipment-log --db site.db serve
 ```
 
-Then open http://127.0.0.1:8000. `--db` can also be set with `EQUIPMENT_LOG_DB`.
+Then open http://127.0.0.1:8000. `--db` can also be set with `EQUIPMENT_LOG_DB`. Every command except `init` refuses a database file that does not exist, so a cron job with a wrong path fails instead of reporting nothing due.
 
 For a fuller made-up site with 14 pieces of equipment and their maintenance plan:
 
