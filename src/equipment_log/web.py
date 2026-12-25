@@ -82,7 +82,8 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
                 return _to_login(request)
         response = await call_next(request)
         if request.state.user:
-            response.headers.setdefault("Cache-Control", "no-store")  # shared phones: no pages after logging out
+            # Shared phones: keep pages out of the cache. Safari may still show the last page after Back on plain HTTP.
+            response.headers.setdefault("Cache-Control", "no-store")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")
