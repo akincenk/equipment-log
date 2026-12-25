@@ -38,7 +38,7 @@ class Due:
         return self.days is None or self.days < 0
 
 
-def _stamp(moment: datetime) -> str:
+def stamp(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -51,7 +51,7 @@ def _clean(value: str, field: str, limit: int = 200, required: bool = True) -> s
     return value
 
 
-def _staff(value: str) -> str:
+def clean_staff(value: str) -> str:
     value = (value or "").strip()
     if not STAFF_RE.match(value):
         raise LogError("Staff ID must be 1-20 letters, digits, dots, dashes or underscores (for example S-104).")
@@ -81,7 +81,7 @@ def add_equipment(conn: sqlite3.Connection, code: str, name: str, kind: str, loc
         with conn:
             conn.execute(
                 "INSERT INTO equipment (code, name, kind, location, created_at) VALUES (?, ?, ?, ?, ?)",
-                (code, name, kind, location, _stamp(now)),
+                (code, name, kind, location, stamp(now)),
             )
     except sqlite3.IntegrityError:
         raise LogError(f"Equipment {code} already exists.") from None
@@ -133,7 +133,7 @@ def take_out_of_service(conn: sqlite3.Connection, code: str, reason: str, now: d
     with conn:
         conn.execute(
             "UPDATE equipment SET out_of_service = 1, out_of_service_reason = ?, out_of_service_since = ? WHERE id = ?",
-            (reason, _stamp(now), equipment["id"]),
+            (reason, stamp(now), equipment["id"]),
         )
 
 
@@ -142,13 +142,13 @@ def return_to_service(conn: sqlite3.Connection, code: str, done_by: str, notes: 
     equipment = get_equipment(conn, code)
     if not equipment["out_of_service"]:
         raise LogError(f"{code} is not out of service.")
-    done_by = _staff(done_by)
+    done_by = clean_staff(done_by)
     notes = _clean(notes, "What was fixed", 500)
     with conn:
         conn.execute(
             "INSERT INTO maintenance_record (equipment_id, done_on, done_by, notes, returned_to_service, recorded_at)"
             " VALUES (?, ?, ?, ?, 1, ?)",
-            (equipment["id"], now.date().isoformat(), done_by, notes, _stamp(now)),
+            (equipment["id"], now.date().isoformat(), done_by, notes, stamp(now)),
         )
         conn.execute(
             "UPDATE equipment SET out_of_service = 0, out_of_service_reason = '', out_of_service_since = NULL"
@@ -228,7 +228,7 @@ def record_inspection(
     Returns {"id", "passed", "failed": [texts], "taken_out": bool}.
     """
     equipment = get_equipment(conn, code)
-    inspector = _staff(inspector)
+    inspector = clean_staff(inspector)
     notes = _clean(notes, "Notes", 500, required=False)
     _, items = checklist_for(conn, equipment["kind"])
     if not items:
@@ -245,7 +245,7 @@ def record_inspection(
     with conn:
         cur = conn.execute(
             "INSERT INTO inspection (equipment_id, inspector, performed_at, passed, notes) VALUES (?, ?, ?, ?, ?)",
-            (equipment["id"], inspector, _stamp(now), int(passed), notes),
+            (equipment["id"], inspector, stamp(now), int(passed), notes),
         )
         conn.executemany(
             "INSERT INTO inspection_answer (inspection_id, item_text, critical, answer, position)"
@@ -259,7 +259,7 @@ def record_inspection(
             conn.execute(
                 "UPDATE equipment SET out_of_service = 1, out_of_service_reason = ?, out_of_service_since = ?"
                 " WHERE id = ?",
-                ("Failed pre-use check: " + "; ".join(critical_failed), _stamp(now), equipment["id"]),
+                ("Failed pre-use check: " + "; ".join(critical_failed), stamp(now), equipment["id"]),
             )
     return {
         "id": cur.lastrowid,
@@ -321,7 +321,7 @@ def complete_task(
     day = parse_day(done_on, "Done on")
     if day > now.date():
         raise LogError("Done on cannot be in the future.")
-    done_by = _staff(done_by)
+    done_by = clean_staff(done_by)
     notes = _clean(notes, "Notes", 500, required=False)
     # A late entry for an older date must not move the next due date backwards.
     last = max(filter(None, [task["last_done"], day.isoformat()]))
@@ -329,7 +329,7 @@ def complete_task(
         conn.execute(
             "INSERT INTO maintenance_record (equipment_id, task_id, done_on, done_by, notes, recorded_at)"
             " VALUES (?, ?, ?, ?, ?, ?)",
-            (task["equipment_id"], task_id, day.isoformat(), done_by, notes, _stamp(now)),
+            (task["equipment_id"], task_id, day.isoformat(), done_by, notes, stamp(now)),
         )
         conn.execute("UPDATE maintenance_task SET last_done = ? WHERE id = ?", (last, task_id))
 
