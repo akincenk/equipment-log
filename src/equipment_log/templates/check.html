@@ -9,7 +9,7 @@
 <h2>{{ title }}</h2>
 <p>Items marked <strong>critical</strong> take the equipment out of service when they fail.</p>
 <form method="post" action="/equipment/{{ e.code|urlencode }}/check" class="stack">
-  <label>Staff ID <input name="inspector" required maxlength="20" placeholder="S-104" value="{{ form.inspector if form else '' }}"></label>
+  {% if not user %}<label>Staff ID <input name="inspector" required maxlength="20" placeholder="S-104" value="{{ form.inspector if form else '' }}"></label>{% endif %}
   {% for item in items %}
   <fieldset>
     <legend>{{ item.text }}{% if item.critical %} <strong>(critical)</strong>{% endif %}</legend>

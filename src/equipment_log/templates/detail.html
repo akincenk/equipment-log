@@ -8,11 +8,13 @@
 <section class="out" aria-labelledby="status-h">
   <h2 id="status-h">OUT OF SERVICE</h2>
   <p>{{ e.out_of_service_reason }} (since {{ (e.out_of_service_since or "")[:16] }})</p>
+  {% if can("maintenance") %}
   <form method="post" action="/equipment/{{ e.code|urlencode }}/return" class="stack">
-    <label>Staff ID <input name="done_by" required maxlength="20" placeholder="M-201"></label>
+    {% if not user %}<label>Staff ID <input name="done_by" required maxlength="20" placeholder="M-201"></label>{% endif %}
     <label>What was fixed <textarea name="notes" required maxlength="500"></textarea></label>
     <button>Return to service</button>
   </form>
+  {% else %}<p>Maintenance returns it to service after the repair.</p>{% endif %}
 </section>
 {% else %}
 <p>In service.
@@ -32,12 +34,13 @@
   <h2 id="tasks-h">Scheduled maintenance</h2>
   {% if tasks %}
   <table>
-    <thead><tr><th scope="col">Task</th><th scope="col">Every</th><th scope="col">Due</th><th scope="col">Record it</th></tr></thead>
+    <thead><tr><th scope="col">Task</th><th scope="col">Every</th><th scope="col">Due</th>{% if can("maintenance") %}<th scope="col">Record it</th>{% endif %}</tr></thead>
     <tbody>
     {% for t in tasks %}{% set code = e.code %}{% include "_task_row.html" %}{% endfor %}
     </tbody>
   </table>
   {% else %}<p>No scheduled tasks.</p>{% endif %}
+  {% if can("maintenance") %}
   <details>
     <summary>Add a task</summary>
     <form method="post" action="/equipment/{{ e.code|urlencode }}/tasks" class="stack">
@@ -47,6 +50,7 @@
       <button>Add task</button>
     </form>
   </details>
+  {% endif %}
 </section>
 
 <section aria-labelledby="hist-h">

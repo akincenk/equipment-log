@@ -9,11 +9,18 @@
 </head>
 <body>
   <header>
+    {% block nav %}
     <nav aria-label="Main">
       <a href="/">Today</a>
       <a href="/equipment">Equipment</a>
       <a href="/export.csv">Export checks (CSV)</a>
     </nav>
+    {% if user %}
+    <form method="post" action="/logout" class="inline">
+      <span>{{ user.staff_id }} ({{ user.role }})</span> <button>Log out</button>
+    </form>
+    {% endif %}
+    {% endblock %}
   </header>
   <main>
     {% if message %}<p class="message" role="status">{{ message }}</p>{% endif %}
