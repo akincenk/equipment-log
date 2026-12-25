@@ -192,7 +192,11 @@ def _run(args: argparse.Namespace) -> int:
 
     if args.command == "export":
         today = date.today()
-        body = store.inspections_csv(conn, args.since or today - timedelta(days=30), args.until or today)
+        since = args.since or today - timedelta(days=30)
+        until = args.until or today
+        if since > until:
+            raise store.LogError("--since is after --until")
+        body = store.inspections_csv(conn, since, until)
         if args.output == "-":
             sys.stdout.write(body)
         else:

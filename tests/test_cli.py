@@ -27,6 +27,31 @@ def test_cli_flow(tmp_path, capsys):
     assert out.read_text().startswith("performed_at")
 
 
+def test_export_rejects_reversed_dates_without_writing(tmp_path, capsys):
+    db = str(tmp_path / "cli.db")
+    assert main(["--db", db, "init"]) == 0
+    capsys.readouterr()
+
+    args = ["--db", db, "export", "--since", "2026-12-05", "--until", "2026-12-01"]
+    out = tmp_path / "checks.csv"
+    out.write_text("existing report\n", encoding="utf-8")
+    for destination in ([], ["-o", str(out)]):
+        assert main([*args, *destination]) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "--since is after --until" in captured.err
+    assert out.read_text(encoding="utf-8") == "existing report\n"
+
+
+def test_export_allows_the_same_start_and_end_date(tmp_path, capsys):
+    db = str(tmp_path / "cli.db")
+    assert main(["--db", db, "init"]) == 0
+    capsys.readouterr()
+
+    assert main(["--db", db, "export", "--since", "2026-12-05", "--until", "2026-12-05"]) == 0
+    assert capsys.readouterr().out.startswith("performed_at")
+
+
 def test_cli_errors(tmp_path, capsys):
     db = str(tmp_path / "cli.db")
     assert main(["--db", db, "init"]) == 0
