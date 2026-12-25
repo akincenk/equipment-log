@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import sys
 import tomllib
 from datetime import date, datetime, timedelta
 
-from . import __version__, store
+from . import __version__, accounts, store
 from .db import connect, migrate, open_db
 
 DEFAULT_DB = "equipment-log.db"
@@ -19,6 +20,16 @@ def _day(value: str) -> date:
         return store.parse_day(value, "date")
     except store.LogError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def _read_pin() -> str:
+    """Asked twice without echo on a terminal; otherwise one line from standard input."""
+    if not sys.stdin.isatty():
+        return sys.stdin.readline().strip()
+    pin = getpass.getpass("PIN (6 to 12 digits): ")
+    if getpass.getpass("Same PIN again: ") != pin:
+        raise store.LogError("The two PINs are different.")
+    return pin
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -64,6 +75,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--until", type=_day, default=None, help="last day (default: today)")
     p.add_argument("-o", "--output", default="-", help="file to write (default: stdout)")
 
+    p = sub.add_parser("user", help="staff accounts; the first one turns the login on")
+    user = p.add_subparsers(dest="action", required=True)
+    p = user.add_parser("add", help="add an account and ask for its PIN")
+    p.add_argument("staff_id")
+    p.add_argument("--role", required=True, choices=accounts.ROLES)
+    p = user.add_parser("set", help="change an account")
+    p.add_argument("staff_id")
+    p.add_argument("--role", choices=accounts.ROLES)
+    p.add_argument("--pin", action="store_true", help="ask for a new PIN; also lifts a lock")
+    state = p.add_mutually_exclusive_group()
+    state.add_argument("--disable", dest="active", action="store_false", default=None)
+    state.add_argument("--enable", dest="active", action="store_true", default=None)
+    user.add_parser("list", help="list accounts")
+
     p = sub.add_parser("serve", help="run the web app")
     p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1, this machine only)")
     p.add_argument("--port", type=int, default=8000)
@@ -96,11 +121,11 @@ def _run(args: argparse.Namespace) -> int:
         from .web import create_app
 
         if args.host not in ("127.0.0.1", "localhost", "::1"):
-            print(
-                "equipment-log: warning: there is no login yet; anyone who can reach "
-                f"{args.host}:{args.port} can change the log.",
-                file=sys.stderr,
-            )
+            if accounts.login_required(open_db(args.db)):
+                risk = "PINs are sent unencrypted unless an HTTPS proxy is in front."
+            else:
+                risk = f"there are no accounts, so anyone who can reach {args.host}:{args.port} can change the log."
+            print(f"equipment-log: warning: {risk}", file=sys.stderr)
         uvicorn.run(create_app(args.db), host=args.host, port=args.port)
         return 0
 
@@ -135,6 +160,21 @@ def _run(args: argparse.Namespace) -> int:
         store.complete_task(conn, task_id, day, args.by, args.notes, now)
         task = next(t for t in store.tasks_for(conn, args.code, now.date()) if t.task_id == task_id)
         print(f"{task.code}: {task.title} done on {day}, next due {task.due_on}")
+        return 0
+
+    if args.command == "user":
+        if args.action == "add":
+            accounts.add_account(conn, args.staff_id, args.role, _read_pin(), datetime.now())
+            print(f"{args.staff_id}: {args.role} account added")
+        elif args.action == "set":
+            if args.role is None and args.active is None and not args.pin:
+                raise store.LogError("nothing to change; use --role, --pin, --disable or --enable.")
+            pin = _read_pin() if args.pin else None
+            accounts.update_account(conn, args.staff_id, args.role, pin, args.active)
+            print(f"{args.staff_id}: updated")
+        else:
+            for a in accounts.list_accounts(conn):
+                print(f"{a['staff_id']:<20} {a['role']:<12} {'active' if a['active'] else 'disabled'}")
         return 0
 
     if args.command == "due":

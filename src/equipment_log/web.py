@@ -2,20 +2,40 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import store
+from . import accounts, store
 from .db import open_db
 
 HERE = Path(__file__).parent
+COOKIE = "equipment_log_session"
+# A path on this site: "//host", "/\\host" and control characters could send the browser somewhere else.
+LOCAL_PATH = re.compile(r"/(?![/\\])[^\x00-\x20\\]*")
+
+
+def _need(role: str):
+    """Route dependency: with login on, refuse accounts below this role."""
+
+    def check(request: Request) -> None:
+        user = request.state.user
+        if user and not accounts.allowed(user["role"], role):
+            raise HTTPException(403, f"Your role ({user['role']}) cannot do this. It needs the role {role}.")
+
+    return Depends(check)
+
+
+def _staff(request: Request, form, field: str) -> str:
+    """Who did it: the logged-in account, or the form field while the app has no accounts."""
+    return request.state.user["staff_id"] if request.state.user else form.get(field, "")
 
 
 def _same_origin(request: Request) -> bool:
@@ -41,6 +61,9 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
     def page(request: Request, name: str, status_code: int = 200, **context) -> HTMLResponse:
         context.setdefault("message", request.query_params.get("msg", ""))
         context.setdefault("error", "")
+        user = request.state.user
+        context["user"] = user
+        context["can"] = lambda role: user is None or accounts.allowed(user["role"], role)
         return templates.TemplateResponse(request, name, context, status_code=status_code)
 
     def back(path: str, message: str) -> RedirectResponse:
@@ -50,10 +73,65 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
     async def csrf_guard(request: Request, call_next):
         if request.method not in ("GET", "HEAD", "OPTIONS") and not _same_origin(request):
             return PlainTextResponse("Cross-site request refused.", status_code=403)
+        # Everything except the login page and static files needs a session, so a new route is closed by default.
+        request.state.user = None
+        path = request.url.path
+        if not path.startswith("/static/") and accounts.login_required(conn):
+            request.state.user = accounts.session_account(conn, request.cookies.get(COOKIE, ""), clock())
+            if request.state.user is None and path != "/login":
+                return _to_login(request)
         response = await call_next(request)
+        if request.state.user:
+            # Shared phones: keep pages out of the cache. Safari may still show the last page after Back on plain HTTP.
+            response.headers.setdefault("Cache-Control", "no-store")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")
+        return response
+
+    def _to_login(request: Request) -> Response:
+        if request.headers.get("hx-request"):
+            return Response(status_code=401, headers={"HX-Redirect": "/login"})
+        if request.method != "GET":
+            return back("/login", "You were not logged in, so nothing was saved. Log in and enter it again.")
+        target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=303)
+
+    @app.exception_handler(HTTPException)
+    def refused(request: Request, exc: HTTPException) -> HTMLResponse:
+        return page(request, "base.html", exc.status_code, error=exc.detail)
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_form(request: Request, next: str = "/"):
+        if request.state.user or not accounts.login_required(conn):
+            return RedirectResponse("/", status_code=303)
+        return page(request, "login.html", next=next, staff_id="")
+
+    # async on purpose: logins run one at a time, so parallel guesses cannot get past the lockout count.
+    @app.post("/login")
+    async def login(request: Request):
+        form = await request.form()
+        staff_id, target = str(form.get("staff_id", "")), str(form.get("next", ""))
+        try:
+            token = accounts.log_in(conn, staff_id, str(form.get("pin", "")), clock())
+        except store.LogError as exc:
+            return page(request, "login.html", 401, next=target, staff_id=staff_id, error=str(exc))
+        response = RedirectResponse(target if LOCAL_PATH.fullmatch(target) else "/", status_code=303)
+        response.set_cookie(
+            COOKIE,
+            token,
+            max_age=int(accounts.SESSION.total_seconds()),
+            httponly=True,
+            samesite="lax",
+            secure=request.url.scheme == "https",
+        )
+        return response
+
+    @app.post("/logout")
+    async def logout(request: Request):
+        accounts.log_out(conn, request.cookies.get(COOKIE, ""))
+        response = back("/login", "Logged out.")
+        response.delete_cookie(COOKIE)
         return response
 
     @app.get("/", response_class=HTMLResponse)
@@ -75,7 +153,7 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
         name = "_equipment_rows.html" if request.headers.get("hx-request") else "equipment.html"
         return page(request, name, rows=rows, q=q)
 
-    @app.post("/equipment")
+    @app.post("/equipment", dependencies=[_need("admin")])
     async def equipment_add(request: Request):
         form = await request.form()
         try:
@@ -137,7 +215,7 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
                 answers[int(key[5:])] = value
         try:
             result = store.record_inspection(
-                conn, code, form.get("inspector", ""), answers, form.get("notes", ""), clock()
+                conn, code, _staff(request, form, "inspector"), answers, form.get("notes", ""), clock()
             )
         except store.LogError as exc:
             title, items = store.checklist_for(conn, equipment["kind"])
@@ -164,16 +242,16 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
             return _form_error(request, code, exc)
         return back(f"/equipment/{quote(code)}", f"{code} taken out of service.")
 
-    @app.post("/equipment/{code}/return")
+    @app.post("/equipment/{code}/return", dependencies=[_need("maintenance")])
     async def back_in_service(request: Request, code: str):
         form = await request.form()
         try:
-            store.return_to_service(conn, code, form.get("done_by", ""), form.get("notes", ""), clock())
+            store.return_to_service(conn, code, _staff(request, form, "done_by"), form.get("notes", ""), clock())
         except store.LogError as exc:
             return _form_error(request, code, exc)
         return back(f"/equipment/{quote(code)}", f"{code} is back in service.")
 
-    @app.post("/equipment/{code}/tasks")
+    @app.post("/equipment/{code}/tasks", dependencies=[_need("maintenance")])
     async def task_add(request: Request, code: str):
         form = await request.form()
         try:
@@ -182,7 +260,7 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
             return _form_error(request, code, exc)
         return back(f"/equipment/{quote(code)}", "Task added.")
 
-    @app.post("/tasks/{task_id}/done")
+    @app.post("/tasks/{task_id}/done", dependencies=[_need("maintenance")])
     async def task_done(request: Request, task_id: int):
         form = await request.form()
         code = form.get("code", "")
@@ -191,7 +269,7 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
                 conn,
                 task_id,
                 form.get("done_on", "") or today(),
-                form.get("done_by", ""),
+                _staff(request, form, "done_by"),
                 form.get("notes", ""),
                 clock(),
             )

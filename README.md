@@ -18,7 +18,9 @@ Supervisors and maintenance leads in small warehouses, stockrooms, workshops and
 - **History** per piece of equipment, and a **CSV export** of every answered item for audits (cells that a spreadsheet would run as formulas are prefixed with `'`).
 - A command line for setup and for a cron job: `equipment-log due` exits with code 2 when something is overdue.
 
-Staff are identified by a short staff ID such as `S-104`, not by name. There is no login yet (see [ROADMAP.md](ROADMAP.md)); by default the app only listens on 127.0.0.1.
+- **Login with a staff ID and a PIN**, and three roles (see [Accounts](#accounts)). Checks and repairs are recorded under the ID that is logged in.
+
+Staff are identified by a short staff ID such as `S-104`, not by name. By default the app only listens on 127.0.0.1.
 
 The checklists in `examples/checklists.toml` are samples written for this project. They are not a regulator's form. Check your own local rules and the manufacturer's manual for what your checks and examinations must cover.
 
@@ -65,7 +67,28 @@ equipment-log --db demo.db serve
 | `done CODE TITLE --by STAFF [--on DATE] [--notes]` | record that a task was done (title as `due` lists it; same rules as the web form) |
 | `due [--days 7]` | list tasks due soon; exit code 2 if anything is overdue |
 | `export [--since] [--until] [-o FILE]` | pre-use checks as CSV (default: last 30 days) |
+| `user add STAFF --role ROLE` | add an account (asks for the PIN) |
+| `user set STAFF [--role] [--pin] [--disable \| --enable]` | change an account |
+| `user list` | list accounts |
 | `serve [--host] [--port]` | run the web app (default 127.0.0.1:8000) |
+
+### Accounts
+
+A new database has no accounts and no login: anyone who can open the app can use it, and staff IDs are typed into the forms. Adding the first account, which must be an admin, turns the login on for everyone, also when the app is already running:
+
+```sh
+equipment-log --db site.db user add A-001 --role admin
+equipment-log --db site.db user add S-104 --role inspector
+equipment-log --db site.db user add M-201 --role maintenance
+```
+
+| Role | Can do |
+| --- | --- |
+| `inspector` | see everything, save pre-use checks, take equipment out of service |
+| `maintenance` | the same, plus record and add tasks and return equipment to service |
+| `admin` | the same, plus add equipment |
+
+The command asks for the PIN (6 to 12 digits) without showing it. In a script it reads the PIN from standard input. After five wrong PINs in a row an account is locked for 5 minutes; `user set STAFF --pin` sets a new PIN and lifts the lock. A login lasts 12 hours. The command line itself does not ask for a login: whoever can write the database file can change everything in it.
 
 ### Checklist file
 
@@ -82,7 +105,9 @@ Loading a file again replaces the items of each kind in it. Past checks keep the
 
 ## Security notes
 
-- No login yet. Keep the default `--host 127.0.0.1`, or put it behind something that authenticates, until the login item on the roadmap is done. `serve` prints a warning when it listens on another address.
+- Without accounts there is no login, so add an admin account before you use `--host` with another address. `serve` prints a warning if you do not.
+- The app speaks plain HTTP. On a network, put a reverse proxy with HTTPS in front of it, or PINs and session cookies can be read on the way. The cookie is marked Secure when the request came in over HTTPS.
+- PINs are stored as scrypt hashes with a salt each, and sessions as SHA-256 hashes. A PIN is still short: someone with a copy of the database file can find it by trying all of them, so protect the file and its backups.
 - Cross-site form posts are refused (Origin / Sec-Fetch-Site check), templates escape all output, and every SQL statement uses parameters.
 
 ## Tests
