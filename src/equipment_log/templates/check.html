@@ -3,7 +3,9 @@
 {% block content %}
 <h1>Pre-use check: {{ e.code }} {{ e.name }}</h1>
 {% if e.out_of_service %}<p class="out">This equipment is out of service: {{ e.out_of_service_reason }}</p>{% endif %}
-{% if not items %}
+{% if e.retired_on %}
+<p>This equipment is retired.</p>
+{% elif not items %}
 <p>No checklist for kind "{{ e.kind }}". Import one with <code>equipment-log checklists FILE.toml</code>.</p>
 {% else %}
 <h2>{{ title }}</h2>

@@ -80,13 +80,19 @@ def parse_day(value: str | date, field: str) -> date:
 # Equipment
 
 
+def _equipment_fields(name: str, kind: str, location: str) -> tuple[str, str, str]:
+    return (
+        _clean(name, "Name", 80),
+        _clean(kind, "Kind", 40).lower(),
+        _clean(location, "Location", 80, required=False),
+    )
+
+
 def add_equipment(conn: sqlite3.Connection, code: str, name: str, kind: str, location: str, now: datetime) -> None:
     code = (code or "").strip().upper()
     if not CODE_RE.match(code):
         raise LogError("Code must be 1-32 letters, digits, dots, dashes or underscores, for example FL-03.")
-    name = _clean(name, "Name", 80)
-    kind = _clean(kind, "Kind", 40).lower()
-    location = _clean(location, "Location", 80, required=False)
+    name, kind, location = _equipment_fields(name, kind, location)
     try:
         with conn:
             conn.execute(
@@ -94,7 +100,8 @@ def add_equipment(conn: sqlite3.Connection, code: str, name: str, kind: str, loc
                 (code, name, kind, location, stamp(now)),
             )
     except sqlite3.IntegrityError:
-        raise LogError(f"Equipment {code} already exists.") from None
+        retired = get_equipment(conn, code)["retired_on"]
+        raise LogError(f"Equipment {code} already exists" + (" and is retired." if retired else ".")) from None
 
 
 def get_equipment(conn: sqlite3.Connection, code: str) -> sqlite3.Row:
@@ -106,8 +113,40 @@ def get_equipment(conn: sqlite3.Connection, code: str) -> sqlite3.Row:
     return row
 
 
-def list_equipment(conn: sqlite3.Connection, today: date, query: str = "") -> list[dict]:
-    """Equipment with its last check and whether it was checked today, filtered by a search text.
+def _in_use(conn: sqlite3.Connection, code: str) -> sqlite3.Row:
+    """Like get_equipment, for everything that changes the equipment or adds a record to it."""
+    equipment = get_equipment(conn, code)
+    if equipment["retired_on"]:
+        raise LogError(f"{equipment['code']} is retired. Reactivate it first.")
+    return equipment
+
+
+def edit_equipment(conn: sqlite3.Connection, code: str, name: str, kind: str, location: str) -> None:
+    """The code cannot change: it is painted on the equipment."""
+    equipment = _in_use(conn, code)
+    with conn:
+        conn.execute(
+            "UPDATE equipment SET name = ?, kind = ?, location = ? WHERE id = ?",
+            (*_equipment_fields(name, kind, location), equipment["id"]),
+        )
+
+
+def retire_equipment(conn: sqlite3.Connection, code: str, today: date) -> None:
+    equipment = _in_use(conn, code)
+    with conn:
+        conn.execute("UPDATE equipment SET retired_on = ? WHERE id = ?", (today.isoformat(), equipment["id"]))
+
+
+def reactivate_equipment(conn: sqlite3.Connection, code: str) -> None:
+    equipment = get_equipment(conn, code)
+    if not equipment["retired_on"]:
+        raise LogError(f"{equipment['code']} is not retired.")
+    with conn:
+        conn.execute("UPDATE equipment SET retired_on = NULL WHERE id = ?", (equipment["id"],))
+
+
+def list_equipment(conn: sqlite3.Connection, today: date, query: str = "", retired: bool = False) -> list[dict]:
+    """Equipment in use, or the retired equipment, with its last check and whether it was checked today.
 
     A check made before the equipment was last returned to service does not count: after a repair it needs a new one.
     """
@@ -119,10 +158,11 @@ def list_equipment(conn: sqlite3.Connection, today: date, query: str = "") -> li
             (SELECT MAX(recorded_at) FROM maintenance_record r
              WHERE r.equipment_id = e.id AND r.returned_to_service = 1) AS last_return
         FROM equipment e
-        WHERE e.code LIKE ? OR e.name LIKE ? OR e.kind LIKE ? OR e.location LIKE ?
+        WHERE (e.code LIKE ? OR e.name LIKE ? OR e.kind LIKE ? OR e.location LIKE ?)
+        AND (e.retired_on IS NOT NULL) = ?
         ORDER BY e.kind, e.code
         """,
-        (like, like, like, like),
+        (like, like, like, like, retired),
     ).fetchall()
     result = []
     for row in rows:
@@ -136,7 +176,7 @@ def list_equipment(conn: sqlite3.Connection, today: date, query: str = "") -> li
 
 
 def take_out_of_service(conn: sqlite3.Connection, code: str, taken_out_by: str, reason: str, now: datetime) -> None:
-    equipment = get_equipment(conn, code)
+    equipment = _in_use(conn, code)
     taken_out_by = clean_staff(taken_out_by)
     reason = _clean(reason, "Reason")
     if equipment["out_of_service"]:
@@ -154,7 +194,7 @@ def take_out_of_service(conn: sqlite3.Connection, code: str, taken_out_by: str, 
 
 def return_to_service(conn: sqlite3.Connection, code: str, done_by: str, notes: str, now: datetime) -> None:
     """Back in service only with a maintenance record saying what was fixed and by whom."""
-    equipment = get_equipment(conn, code)
+    equipment = _in_use(conn, code)
     if not equipment["out_of_service"]:
         raise LogError(f"{code} is not out of service.")
     done_by = clean_staff(done_by)
@@ -244,7 +284,7 @@ def record_inspection(
 
     Returns {"id", "passed", "failed": [texts], "taken_out": bool}.
     """
-    equipment = get_equipment(conn, code)
+    equipment = _in_use(conn, code)
     inspector = clean_staff(inspector)
     notes = _clean(notes, "Notes", 500, required=False)
     _, items = checklist_for(conn, equipment["kind"])
@@ -300,7 +340,7 @@ def record_inspection(
 
 
 def open_defects(conn: sqlite3.Connection, today: date) -> list[Defect]:
-    """Every open defect with the checks that reported it, the longest open first."""
+    """Every open defect of equipment in use with the checks that reported it, the longest open first."""
     rows = conn.execute(
         """
         SELECT d.id, e.code, e.name, d.item_text, i.performed_at, i.inspector, i.notes
@@ -308,7 +348,7 @@ def open_defects(conn: sqlite3.Connection, today: date) -> list[Defect]:
         JOIN equipment e ON e.id = d.equipment_id
         JOIN defect_report r ON r.defect_id = d.id
         JOIN inspection i ON i.id = r.inspection_id
-        WHERE d.closed_at IS NULL
+        WHERE d.closed_at IS NULL AND e.retired_on IS NULL
         ORDER BY i.performed_at, i.id, e.code, d.id
         """
     )
@@ -324,7 +364,7 @@ def open_defects(conn: sqlite3.Connection, today: date) -> list[Defect]:
 def close_defect(
     conn: sqlite3.Connection, code: str, defect_id: int, closed_by: str, notes: str, now: datetime
 ) -> None:
-    equipment = get_equipment(conn, code)
+    equipment = _in_use(conn, code)
     closed_by = clean_staff(closed_by)
     notes = _clean(notes, "What was done", 500)
     with conn:
@@ -348,7 +388,7 @@ def add_task(
     last_done: str = "",
     today: date | None = None,
 ) -> int:
-    equipment = get_equipment(conn, code)
+    equipment = _in_use(conn, code)
     title = _clean(title, "Task", 120)
     try:
         interval = int(interval_days)
@@ -392,9 +432,13 @@ def find_task(conn: sqlite3.Connection, code: str, title: str) -> int:
 def complete_task(
     conn: sqlite3.Connection, task_id: int, done_on: str | date, done_by: str, notes: str, now: datetime
 ) -> None:
-    task = conn.execute("SELECT * FROM maintenance_task WHERE id = ?", (task_id,)).fetchone()
+    task = conn.execute(
+        "SELECT t.*, e.code FROM maintenance_task t JOIN equipment e ON e.id = t.equipment_id WHERE t.id = ?",
+        (task_id,),
+    ).fetchone()
     if task is None:
         raise LogError(f"No maintenance task {task_id}.")
+    _in_use(conn, task["code"])
     day = parse_day(done_on, "Done on")
     if day > now.date():
         raise LogError("Done on cannot be in the future.")
@@ -417,7 +461,7 @@ def tasks_for(conn: sqlite3.Connection, code: str, today: date) -> list[Due]:
 
 
 def due_list(conn: sqlite3.Connection, today: date, within_days: int | None = 7) -> list[Due]:
-    """Tasks due within `within_days` (overdue included), soonest first. None = every task.
+    """Tasks of equipment in use due within `within_days` (overdue included), soonest first. None = every task.
 
     A task never done has no due date, is overdue, and comes first.
     """
@@ -425,6 +469,7 @@ def due_list(conn: sqlite3.Connection, today: date, within_days: int | None = 7)
         """
         SELECT t.id, t.title, t.interval_days, t.last_done, e.code, e.name
         FROM maintenance_task t JOIN equipment e ON e.id = t.equipment_id
+        WHERE e.retired_on IS NULL
         """
     ).fetchall()
     result = []

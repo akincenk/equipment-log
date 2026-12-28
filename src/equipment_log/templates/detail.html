@@ -4,7 +4,16 @@
 <h1>{{ e.code }} {{ e.name }}</h1>
 <p>{{ e.kind }}{% if e.location %}, {{ e.location }}{% endif %}</p>
 
-{% if e.out_of_service %}
+{% if e.retired_on %}
+<section aria-labelledby="status-h">
+  <h2 id="status-h">Retired on {{ e.retired_on }}</h2>
+  <p>It is not on the start page or in the lists. Its history stays here and in the export.</p>
+  {% if e.out_of_service %}<p class="out">It was out of service: {{ e.out_of_service_reason }}</p>{% endif %}
+  {% if can("admin") %}
+  <form method="post" action="/equipment/{{ e.code|urlencode }}/reactivate"><button>Reactivate</button></form>
+  {% endif %}
+</section>
+{% elif e.out_of_service %}
 <section class="out" aria-labelledby="status-h">
   <h2 id="status-h">OUT OF SERVICE</h2>
   <p>{{ e.out_of_service_reason }} (since {{ (e.out_of_service_since or "")[:16] }})</p>
@@ -27,6 +36,22 @@
     {% if not user %}<label>Staff ID <input name="taken_out_by" required maxlength="20" placeholder="S-104"></label>{% endif %}
     <label>Reason <input name="reason" required maxlength="200"></label>
     <button>Take out of service</button>
+  </form>
+</details>
+{% endif %}
+
+{% if can("admin") and not e.retired_on %}
+<details>
+  <summary>Edit or retire</summary>
+  <form method="post" action="/equipment/{{ e.code|urlencode }}/edit" class="stack">
+    <label>Name <input name="name" required maxlength="80" value="{{ e.name }}"></label>
+    <label>Kind <input name="kind" required maxlength="40" value="{{ e.kind }}"></label>
+    <label>Location <input name="location" maxlength="80" value="{{ e.location }}"></label>
+    <button>Save changes</button>
+  </form>
+  <form method="post" action="/equipment/{{ e.code|urlencode }}/retire" class="stack">
+    <p>Retire equipment that has left the site. Its history is kept and it can be reactivated.</p>
+    <button>Retire {{ e.code }}</button>
   </form>
 </details>
 {% endif %}
@@ -57,6 +82,7 @@
 </section>
 {% endif %}
 
+{% if not e.retired_on %}
 <section aria-labelledby="tasks-h">
   <h2 id="tasks-h">Scheduled maintenance</h2>
   {% if tasks %}
@@ -79,6 +105,7 @@
   </details>
   {% endif %}
 </section>
+{% endif %}
 
 <section aria-labelledby="hist-h">
   <h2 id="hist-h">History</h2>

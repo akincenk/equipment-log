@@ -151,10 +151,10 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
         )
 
     @app.get("/equipment", response_class=HTMLResponse)
-    def equipment_list(request: Request, q: str = ""):
-        rows = store.list_equipment(conn, today(), q)
+    def equipment_list(request: Request, q: str = "", retired: bool = False):
+        rows = store.list_equipment(conn, today(), q, retired)
         name = "_equipment_rows.html" if request.headers.get("hx-request") else "equipment.html"
-        return page(request, name, rows=rows, q=q)
+        return page(request, name, rows=rows, q=q, retired=retired)
 
     @app.post("/equipment", dependencies=[_need("admin")])
     async def equipment_add(request: Request):
@@ -196,6 +196,31 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
             return detail(request, code)
         except store.LogError as exc:
             return PlainTextResponse(str(exc), status_code=404)
+
+    @app.post("/equipment/{code}/edit", dependencies=[_need("admin")])
+    async def equipment_edit(request: Request, code: str):
+        form = await request.form()
+        try:
+            store.edit_equipment(conn, code, form.get("name", ""), form.get("kind", ""), form.get("location", ""))
+        except store.LogError as exc:
+            return _form_error(request, code, exc)
+        return back(f"/equipment/{quote(code)}", "Changes saved.")
+
+    @app.post("/equipment/{code}/retire", dependencies=[_need("admin")])
+    async def equipment_retire(request: Request, code: str):
+        try:
+            store.retire_equipment(conn, code, today())
+        except store.LogError as exc:
+            return _form_error(request, code, exc)
+        return back(f"/equipment/{quote(code)}", f"{code} is retired.")
+
+    @app.post("/equipment/{code}/reactivate", dependencies=[_need("admin")])
+    async def equipment_reactivate(request: Request, code: str):
+        try:
+            store.reactivate_equipment(conn, code)
+        except store.LogError as exc:
+            return _form_error(request, code, exc)
+        return back(f"/equipment/{quote(code)}", f"{code} is in use again.")
 
     @app.get("/equipment/{code}/check", response_class=HTMLResponse)
     def check_form(request: Request, code: str):
@@ -308,7 +333,8 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
         # htmx does not swap 4xx responses by default, so the row comes back with 200 and the message inside it.
         task = next((t for t in store.tasks_for(conn, code, today()) if t.task_id == task_id), None)
         if task is None:
-            return PlainTextResponse("No such task for this equipment.", status_code=404)
+            # For example retired while this page was open: reload it, or the button would seem to do nothing.
+            return PlainTextResponse("No such task for this equipment.", 404, headers={"HX-Refresh": "true"})
         return page(request, "_task_row.html", t=task, code=code, today=today(), error=error)
 
     def _form_error(request: Request, code: str, exc: Exception) -> Response:

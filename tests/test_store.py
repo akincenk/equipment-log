@@ -257,6 +257,52 @@ def test_csv_export_guards_formulas(conn):
     assert "'=HYPERLINK(1)" in body
 
 
+def test_edit_equipment_keeps_the_code(conn):
+    store.edit_equipment(conn, "fl-03", " Reach truck 3b ", "Ladder", "")
+    e = store.get_equipment(conn, "FL-03")
+    assert (e["code"], e["name"], e["kind"], e["location"]) == ("FL-03", "Reach truck 3b", "ladder", "")
+    with pytest.raises(store.LogError, match="Name is required"):
+        store.edit_equipment(conn, "FL-03", " ", "forklift", "")
+
+
+def test_retired_equipment_leaves_the_lists_and_keeps_its_records(conn):
+    today = NOW.date()
+    task = store.add_task(conn, "FL-03", "Service", 90)
+    store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Brakes", "Horn"]), "soft, weak", NOW)
+    [defect] = store.open_defects(conn, today)
+    before = store.history(conn, "FL-03")
+    store.retire_equipment(conn, "fl-03", today)
+
+    assert [e["code"] for e in store.list_equipment(conn, today)] == ["LD-01"]
+    assert [e["code"] for e in store.list_equipment(conn, today, "reach", retired=True)] == ["FL-03"]
+    assert store.list_equipment(conn, today, "ladder", retired=True) == []
+    assert store.due_list(conn, today, None) == store.open_defects(conn, today) == []
+    assert store.history(conn, "FL-03") == before
+    assert "FL-03" in store.inspections_csv(conn, today, today)
+    with pytest.raises(store.LogError, match="already exists and is retired"):
+        store.add_equipment(conn, "FL-03", "Another", "forklift", "", NOW)
+
+    for change in (
+        lambda: store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03"), "", NOW),
+        lambda: store.take_out_of_service(conn, "FL-03", "S-104", "x", NOW),
+        lambda: store.return_to_service(conn, "FL-03", "M-201", "x", NOW),
+        lambda: store.close_defect(conn, "FL-03", defect.id, "M-201", "x", NOW),
+        lambda: store.add_task(conn, "FL-03", "Another", 30),
+        lambda: store.complete_task(conn, task, today, "M-201", "", NOW),
+        lambda: store.edit_equipment(conn, "FL-03", "x", "x", ""),
+        lambda: store.retire_equipment(conn, "FL-03", today),
+    ):
+        with pytest.raises(store.LogError, match="FL-03 is retired. Reactivate it first."):
+            change()
+
+    # Back as it was: still out of service, with its task and its open defect.
+    store.reactivate_equipment(conn, "FL-03")
+    assert store.get_equipment(conn, "FL-03")["out_of_service"]
+    assert len(store.due_list(conn, today, None)) == len(store.open_defects(conn, today)) == 1
+    with pytest.raises(store.LogError, match="not retired"):
+        store.reactivate_equipment(conn, "FL-03")
+
+
 def test_codes_are_case_insensitive(conn):
     with pytest.raises(store.LogError, match="FL-03 already exists"):
         store.add_equipment(conn, "fl-03", "Same truck", "forklift", "", NOW)
