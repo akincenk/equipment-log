@@ -237,7 +237,9 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
     async def out_of_service(request: Request, code: str):
         form = await request.form()
         try:
-            store.take_out_of_service(conn, code, form.get("reason", ""), clock())
+            store.take_out_of_service(
+                conn, code, _staff(request, form, "taken_out_by"), form.get("reason", ""), clock()
+            )
         except store.LogError as exc:
             return _form_error(request, code, exc)
         return back(f"/equipment/{quote(code)}", f"{code} taken out of service.")
@@ -255,7 +257,14 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
     async def task_add(request: Request, code: str):
         form = await request.form()
         try:
-            store.add_task(conn, code, form.get("title", ""), form.get("interval_days", ""), form.get("last_done", ""))
+            store.add_task(
+                conn,
+                code,
+                form.get("title", ""),
+                form.get("interval_days", ""),
+                form.get("last_done", ""),
+                today(),
+            )
         except store.LogError as exc:
             return _form_error(request, code, exc)
         return back(f"/equipment/{quote(code)}", "Task added.")

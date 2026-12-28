@@ -85,7 +85,7 @@ def test_role_boundaries(site, route, staff_id):
     needed, form = POSTS[route]
     conn = site.state.conn
     if route.endswith("/return"):
-        store.take_out_of_service(conn, "FL-03", "Oil leak", NOW)
+        store.take_out_of_service(conn, "FL-03", "S-104", "Oil leak", NOW)
     client = client_for(site, staff_id)
     before = list(conn.iterdump())
     r = client.post(route.format(code="FL-03", task_id=1), data=form or failing_check(site))
@@ -111,9 +111,11 @@ def test_records_take_the_staff_id_from_the_session(site):
     maintenance = client_for(site, "M-201")
     maintenance.post("/equipment/FL-03/return", data={"notes": "Bled brakes", "done_by": "S-104"})
     maintenance.post("/tasks/1/done", data={"code": "FL-03", "done_by": "S-104"})
+    maintenance.post("/equipment/FL-03/out", data={"reason": "Oil leak", "taken_out_by": "S-104"})
     assert {(e["type"], e["who"]) for e in store.history(conn, "FL-03")} == {
         ("check", "S-104"),
         ("maintenance", "M-201"),
+        ("taken out of service", "M-201"),
     }
 
 
