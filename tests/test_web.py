@@ -174,3 +174,13 @@ def test_new_task_refuses_a_future_last_done(client):
     r = client.post("/equipment/FL-03/tasks", data=task)
     assert r.status_code == 400 and "Last done cannot be in the future." in r.text
     assert "Task added." in client.post("/equipment/FL-03/tasks", data={**task, "last_done": "2026-11-23"}).text
+
+
+def test_stacked_rows_name_their_columns(client):
+    """On a phone these tables have no header row, so each cell carries its column name."""
+    add(client)
+    client.post("/equipment/FL-03/tasks", data={"title": "Service", "interval_days": "30"})
+    page = client.get("/equipment").text
+    assert 'class="stacked"' in page and '<td data-label="Status">in service' in page
+    page = client.get("/equipment/FL-03").text
+    assert 'class="stacked"' in page and '<td data-label="Due">never done' in page
