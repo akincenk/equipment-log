@@ -86,7 +86,7 @@
 <section aria-labelledby="tasks-h">
   <h2 id="tasks-h">Scheduled maintenance</h2>
   {% if tasks %}
-  <table>
+  <table class="stacked">
     <thead><tr><th scope="col">Task</th><th scope="col">Every</th><th scope="col">Due</th>{% if can("maintenance") %}<th scope="col">Record it</th>{% endif %}</tr></thead>
     <tbody>
     {% for t in tasks %}{% set code = e.code %}{% include "_task_row.html" %}{% endfor %}
