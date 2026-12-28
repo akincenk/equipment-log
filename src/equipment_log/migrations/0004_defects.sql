@@ -27,6 +27,13 @@ FROM inspection i JOIN inspection_answer a ON a.inspection_id = i.id
 WHERE a.answer = 'fail' AND a.critical = 0
 AND i.id = (SELECT l.id FROM inspection l WHERE l.equipment_id = i.equipment_id ORDER BY l.performed_at DESC, l.id DESC LIMIT 1);
 
+-- Their reports: every check back to the last one that did not fail the item, so the first report keeps its date.
 INSERT INTO defect_report (inspection_id, defect_id)
-SELECT (SELECT l.id FROM inspection l WHERE l.equipment_id = d.equipment_id ORDER BY l.performed_at DESC, l.id DESC LIMIT 1), d.id
-FROM defect d;
+SELECT i.id, d.id
+FROM defect d JOIN inspection i ON i.equipment_id = d.equipment_id
+WHERE (i.id, d.item_text) IN (SELECT inspection_id, item_text FROM inspection_answer WHERE answer = 'fail' AND critical = 0)
+AND NOT EXISTS (
+    SELECT 1 FROM inspection j
+    WHERE j.equipment_id = d.equipment_id AND (j.performed_at, j.id) > (i.performed_at, i.id)
+    AND (j.id, d.item_text) NOT IN (SELECT inspection_id, item_text FROM inspection_answer WHERE answer = 'fail' AND critical = 0)
+);
