@@ -1,0 +1,3 @@
+{% set first, last = d.reports[0], d.reports[-1] %}
+{{ first.performed_at[:10] }} ({{ d.days }} d) by {{ first.inspector }}: {{ first.notes }}
+{% if d.reports|length > 1 %}<br>Reported {{ d.reports|length }} times, last {{ last.performed_at[:10] }} by {{ last.inspector }}: {{ last.notes }}{% endif %}

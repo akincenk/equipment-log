@@ -31,6 +31,32 @@
 </details>
 {% endif %}
 
+{% if defects %}
+<section aria-labelledby="defects-h">
+  <h2 id="defects-h">Open defects</h2>
+  <table>
+    <thead><tr><th scope="col">Defect</th><th scope="col">First reported</th></tr></thead>
+    <tbody>
+    {% for d in defects %}
+      <tr{% if d.days > defect_days %} class="overdue"{% endif %}>
+        <td>{{ d.item }}</td>
+        <td>
+          {% include "_defect_reports.html" %}
+          {% if can("maintenance") %}
+          <form method="post" action="/equipment/{{ e.code|urlencode }}/defects/{{ d.id }}/close" class="inline">
+            {% if not user %}<label>Staff ID <input name="closed_by" required maxlength="20" size="8"></label>{% endif %}
+            <label>What was done <input name="notes" required maxlength="500"></label>
+            <button>Close defect</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
 <section aria-labelledby="tasks-h">
   <h2 id="tasks-h">Scheduled maintenance</h2>
   {% if tasks %}

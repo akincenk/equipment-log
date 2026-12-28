@@ -5,7 +5,7 @@ import tomllib
 from datetime import datetime, timedelta
 
 import pytest
-from conftest import EXAMPLES, NOW
+from conftest import EXAMPLES, NOW, answers
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
@@ -69,6 +69,7 @@ POSTS = {
     "/equipment/{code}/check": ("inspector", None),
     "/equipment/{code}/out": ("inspector", {"reason": "Oil leak"}),
     "/equipment/{code}/return": ("maintenance", {"notes": "Bled brakes"}),
+    "/equipment/{code}/defects/{defect_id}/close": ("maintenance", {"notes": "New horn"}),
     "/equipment/{code}/tasks": ("maintenance", {"title": "Annual exam", "interval_days": "365"}),
     "/tasks/{task_id}/done": ("maintenance", {"code": "FL-03"}),
 }
@@ -86,9 +87,11 @@ def test_role_boundaries(site, route, staff_id):
     conn = site.state.conn
     if route.endswith("/return"):
         store.take_out_of_service(conn, "FL-03", "S-104", "Oil leak", NOW)
+    if route.endswith("/close"):
+        store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Horn"]), "horn weak", NOW)
     client = client_for(site, staff_id)
     before = list(conn.iterdump())
-    r = client.post(route.format(code="FL-03", task_id=1), data=form or failing_check(site))
+    r = client.post(route.format(code="FL-03", task_id=1, defect_id=1), data=form or failing_check(site))
     if accounts.allowed(ROLES[staff_id], needed):
         assert r.status_code == 303 and list(conn.iterdump()) != before
     else:
@@ -97,12 +100,16 @@ def test_role_boundaries(site, route, staff_id):
 
 
 def test_pages_show_only_what_the_role_can_do(site):
+    conn = site.state.conn
+    store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Horn"]), "horn weak", NOW)
     page = client_for(site, "S-104").get("/equipment/FL-03").text
     assert "S-104 (inspector)" in page and "Pre-use check" in page and "Take out of service" in page
     assert "Add a task" not in page and "Record it" not in page
+    assert "horn weak" in page and "Close defect" not in page
     assert "Add equipment" not in client_for(site, "M-201").get("/equipment").text
     page = client_for(site, "M-201").get("/equipment/FL-03").text
     assert "Add a task" in page and "Record it" in page and 'name="done_by"' not in page
+    assert "Close defect" in page and 'name="closed_by"' not in page
 
 
 def test_records_take_the_staff_id_from_the_session(site):
@@ -112,10 +119,13 @@ def test_records_take_the_staff_id_from_the_session(site):
     maintenance.post("/equipment/FL-03/return", data={"notes": "Bled brakes", "done_by": "S-104"})
     maintenance.post("/tasks/1/done", data={"code": "FL-03", "done_by": "S-104"})
     maintenance.post("/equipment/FL-03/out", data={"reason": "Oil leak", "taken_out_by": "S-104"})
+    store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Horn"]), "horn weak", NOW)
+    maintenance.post("/equipment/FL-03/defects/1/close", data={"notes": "New horn", "closed_by": "S-104"})
     assert {(e["type"], e["who"]) for e in store.history(conn, "FL-03")} == {
         ("check", "S-104"),
         ("maintenance", "M-201"),
         ("taken out of service", "M-201"),
+        ("defect closed", "M-201"),
     }
 
 
@@ -129,7 +139,7 @@ def test_nothing_is_readable_or_writable_without_login(site):
         if not isinstance(route, APIRoute) or route.path in ("/login", "/logout"):
             continue
         for method in route.methods:
-            r = client.request(method, route.path.format(code="FL-03", task_id=1))
+            r = client.request(method, route.path.format(code="FL-03", task_id=1, defect_id=1))
             assert r.status_code == 303 and r.headers["location"].startswith("/login?"), route.path
             assert "FL-03" not in r.text
     assert list(site.state.conn.iterdump()) == before

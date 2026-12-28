@@ -31,6 +31,25 @@
   {% else %}<p>Nothing due.</p>{% endif %}
 </section>
 
+<section aria-labelledby="defects-h">
+  <h2 id="defects-h">Open defects ({{ defects|length }})</h2>
+  {% if defects %}
+  {% if defects|selectattr("days", "gt", defect_days)|list %}<p>Highlighted: open for more than {{ defect_days }} days.</p>{% endif %}
+  <table>
+    <thead><tr><th scope="col">Equipment</th><th scope="col">Defect</th><th scope="col">First reported</th></tr></thead>
+    <tbody>
+    {% for d in defects %}
+      <tr{% if d.days > defect_days %} class="overdue"{% endif %}>
+        <td><a href="/equipment/{{ d.code|urlencode }}">{{ d.code }}</a> {{ d.equipment }}</td>
+        <td>{{ d.item }}</td>
+        <td>{% include "_defect_reports.html" %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>No open defects.</p>{% endif %}
+</section>
+
 <section aria-labelledby="unchecked-h">
   <h2 id="unchecked-h">In service, no pre-use check today ({{ unchecked|length }})</h2>
   {% if unchecked %}

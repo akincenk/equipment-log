@@ -92,6 +92,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("serve", help="run the web app")
     p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1, this machine only)")
     p.add_argument("--port", type=int, default=8000)
+    p.add_argument(
+        "--defect-days",
+        type=int,
+        default=7,
+        metavar="DAYS",
+        help="highlight defects open for more than this many days (default 7)",
+    )
     return parser
 
 
@@ -126,7 +133,7 @@ def _run(args: argparse.Namespace) -> int:
             else:
                 risk = f"there are no accounts, so anyone who can reach {args.host}:{args.port} can change the log."
             print(f"equipment-log: warning: {risk}", file=sys.stderr)
-        uvicorn.run(create_app(args.db), host=args.host, port=args.port)
+        uvicorn.run(create_app(args.db, defect_days=args.defect_days), host=args.host, port=args.port)
         return 0
 
     conn = open_db(args.db)
