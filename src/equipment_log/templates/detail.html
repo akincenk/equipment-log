@@ -24,6 +24,7 @@
 <details>
   <summary>Take out of service</summary>
   <form method="post" action="/equipment/{{ e.code|urlencode }}/out" class="stack">
+    {% if not user %}<label>Staff ID <input name="taken_out_by" required maxlength="20" placeholder="S-104"></label>{% endif %}
     <label>Reason <input name="reason" required maxlength="200"></label>
     <button>Take out of service</button>
   </form>
@@ -46,7 +47,7 @@
     <form method="post" action="/equipment/{{ e.code|urlencode }}/tasks" class="stack">
       <label>Task <input name="title" required maxlength="120" placeholder="Annual thorough examination"></label>
       <label>Every (days) <input name="interval_days" type="number" min="1" max="3660" required></label>
-      <label>Last done (optional) <input name="last_done" type="date"></label>
+      <label>Last done (optional) <input name="last_done" type="date" max="{{ today.isoformat() }}"></label>
       <button>Add task</button>
     </form>
   </details>

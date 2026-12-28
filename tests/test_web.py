@@ -112,3 +112,21 @@ def test_unknown_equipment_and_export(client):
     r = client.get("/export.csv", params={"since": "2026-11-01"})
     assert r.headers["content-type"].startswith("text/csv") and r.text.startswith("performed_at")
     assert client.get("/export.csv", params={"since": "yesterday"}).status_code == 400
+
+
+def test_out_by_hand_needs_a_staff_id_and_stays_in_history(client):
+    add(client)
+    assert 'name="taken_out_by"' in client.get("/equipment/FL-03").text
+    r = client.post("/equipment/FL-03/out", data={"reason": "Oil leak"})
+    assert r.status_code == 400 and "Staff ID" in r.text and "In service." in r.text
+    client.post("/equipment/FL-03/out", data={"taken_out_by": "S-104", "reason": "Oil leak"})
+    r = client.post("/equipment/FL-03/return", data={"done_by": "M-201", "notes": "New seal"})
+    assert "<td>taken out of service: Oil leak</td><td>S-104</td>" in r.text
+
+
+def test_new_task_refuses_a_future_last_done(client):
+    add(client)
+    task = {"title": "Service", "interval_days": "30", "last_done": "2026-11-24"}
+    r = client.post("/equipment/FL-03/tasks", data=task)
+    assert r.status_code == 400 and "Last done cannot be in the future." in r.text
+    assert "Task added." in client.post("/equipment/FL-03/tasks", data={**task, "last_done": "2026-11-23"}).text

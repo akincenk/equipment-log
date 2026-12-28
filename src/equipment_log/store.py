@@ -125,8 +125,9 @@ def list_equipment(conn: sqlite3.Connection, today: date, query: str = "") -> li
     return result
 
 
-def take_out_of_service(conn: sqlite3.Connection, code: str, reason: str, now: datetime) -> None:
+def take_out_of_service(conn: sqlite3.Connection, code: str, taken_out_by: str, reason: str, now: datetime) -> None:
     equipment = get_equipment(conn, code)
+    taken_out_by = clean_staff(taken_out_by)
     reason = _clean(reason, "Reason")
     if equipment["out_of_service"]:
         raise LogError(f"{code} is already out of service.")
@@ -134,6 +135,10 @@ def take_out_of_service(conn: sqlite3.Connection, code: str, reason: str, now: d
         conn.execute(
             "UPDATE equipment SET out_of_service = 1, out_of_service_reason = ?, out_of_service_since = ? WHERE id = ?",
             (reason, stamp(now), equipment["id"]),
+        )
+        conn.execute(
+            "INSERT INTO taken_out (equipment_id, taken_out_at, taken_out_by, reason) VALUES (?, ?, ?, ?)",
+            (equipment["id"], stamp(now), taken_out_by, reason),
         )
 
 
@@ -272,7 +277,14 @@ def record_inspection(
 # Scheduled maintenance
 
 
-def add_task(conn: sqlite3.Connection, code: str, title: str, interval_days: int | str, last_done: str = "") -> int:
+def add_task(
+    conn: sqlite3.Connection,
+    code: str,
+    title: str,
+    interval_days: int | str,
+    last_done: str = "",
+    today: date | None = None,
+) -> int:
     equipment = get_equipment(conn, code)
     title = _clean(title, "Task", 120)
     try:
@@ -281,13 +293,15 @@ def add_task(conn: sqlite3.Connection, code: str, title: str, interval_days: int
         raise LogError("Interval must be a whole number of days.") from None
     if not 1 <= interval <= 3660:
         raise LogError("Interval must be between 1 and 3660 days.")
-    last = parse_day(last_done, "Last done").isoformat() if (last_done or "").strip() else None
+    last = parse_day(last_done, "Last done") if (last_done or "").strip() else None
+    if last and last > (today or date.today()):
+        raise LogError("Last done cannot be in the future.")
     if _tasks_called(conn, equipment["id"], title):
         raise LogError(f"{equipment['code']} already has a task called '{title}'.")
     with conn:
         cur = conn.execute(
             "INSERT INTO maintenance_task (equipment_id, title, interval_days, last_done) VALUES (?, ?, ?, ?)",
-            (equipment["id"], title, interval, last),
+            (equipment["id"], title, interval, last.isoformat() if last else None),
         )
     return int(cur.lastrowid or 0)
 
@@ -366,7 +380,7 @@ def due_list(conn: sqlite3.Connection, today: date, within_days: int | None = 7)
 
 
 def history(conn: sqlite3.Connection, code: str, limit: int = 50) -> list[dict]:
-    """Inspections and maintenance records for one piece of equipment, newest first."""
+    """Inspections, maintenance records and times taken out by hand for one piece of equipment, newest first."""
     equipment = get_equipment(conn, code)
     events = []
     for row in conn.execute(
@@ -409,6 +423,20 @@ def history(conn: sqlite3.Connection, code: str, limit: int = 50) -> list[dict]:
                 "who": row["done_by"],
                 "summary": summary,
                 "notes": row["notes"],
+            }
+        )
+    for row in conn.execute(
+        "SELECT * FROM taken_out WHERE equipment_id = ? ORDER BY taken_out_at DESC, id DESC LIMIT ?",
+        (equipment["id"], limit),
+    ):
+        events.append(
+            {
+                "when": row["taken_out_at"][:16],
+                "order": (row["taken_out_at"][:10], row["taken_out_at"], 0),
+                "type": "taken out of service",
+                "who": row["taken_out_by"],
+                "summary": row["reason"],
+                "notes": "",
             }
         )
     # Same day: in the order they were entered (same second: the repair after the check that found the fault).
