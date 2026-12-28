@@ -178,14 +178,20 @@ def test_upgrade_opens_the_defects_of_the_last_check(tmp_path):
             (1, 'FL-03', 'x', 'x', '2026-11-01'), (2, 'LD-01', 'x', 'x', '2026-11-01');
         INSERT INTO inspection (id, equipment_id, inspector, performed_at, passed, notes) VALUES
             (1, 1, 'S-104', '2026-11-20 07:30:00', 1, 'lamp out'), (2, 1, 'S-105', '2026-11-21 07:30:00', 0, 'horn'),
-            (3, 2, 'S-104', '2026-11-20 07:30:00', 1, 'label'), (4, 2, 'S-104', '2026-11-21 07:30:00', 1, '');
+            (3, 2, 'S-104', '2026-11-20 07:30:00', 1, 'label'), (4, 2, 'S-104', '2026-11-21 07:30:00', 1, ''),
+            (5, 1, 'S-106', '2026-11-19 07:30:00', 1, 'horn'), (6, 1, 'S-107', '2026-11-18 07:30:00', 1, ''),
+            (7, 1, 'S-108', '2026-11-17 07:30:00', 1, 'horn, fixed on the 18th');
         INSERT INTO inspection_answer (inspection_id, item_text, critical, answer, position) VALUES
+            (7, 'Horn', 0, 'fail', 2), (6, 'Horn', 0, 'ok', 2), (5, 'Horn', 0, 'fail', 2), (1, 'Horn', 0, 'fail', 2),
             (1, 'Lights', 0, 'fail', 1), (2, 'Lights', 0, 'ok', 1), (2, 'Horn', 0, 'fail', 2),
             (2, 'Brakes', 1, 'fail', 3), (3, 'Label', 0, 'fail', 1), (4, 'Label', 0, 'ok', 1);
     """)
     migrate(conn)
     [defect] = store.open_defects(conn, NOW.date())
-    assert (defect.code, defect.item, [r["inspector"] for r in defect.reports]) == ("FL-03", "Horn", ["S-105"])
+    assert (defect.code, defect.item, [r["inspector"] for r in defect.reports]) == (
+        "FL-03", "Horn", ["S-106", "S-104", "S-105"],
+    )  # fmt: skip
+    assert defect.days == 4
     conn.close()
 
 
