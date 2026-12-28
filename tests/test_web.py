@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
-from conftest import EXAMPLES
+from conftest import EXAMPLES, answers
 from fastapi.testclient import TestClient
 
 from equipment_log import store
@@ -62,6 +62,26 @@ def test_failed_critical_check_flags_and_return_to_service(client):
     assert "back in service" in r.text
     assert r.text.index("returned to service") < r.text.index("check: FAILED")  # same second: repair listed first
     assert "Check FL-03" in client.get("/").text  # needs a new pre-use check after the repair
+
+
+def test_open_defects_on_the_start_page(client):
+    add(client)
+    conn = client.app.state.conn
+    assert "No open defects." in client.get("/").text
+    checked = NOW - timedelta(days=7)
+    store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Horn"]), "<b>weak</b>", checked)
+    page = client.get("/").text
+    assert "Open defects (1)" in page and "(7 d) by S-104: &lt;b&gt;weak" in page and "overdue" not in page
+    checked -= timedelta(days=1)
+    store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Horn", "Lights"]), "dim", checked)
+    page = client.get("/").text
+    assert "Open defects (2)" in page and page.count('class="overdue"') == 2 and "Reported 2 times" in page
+
+    r = client.post("/equipment/FL-03/defects/1/close", data={"closed_by": "M-201", "notes": ""})
+    assert r.status_code == 400 and "What was done is required" in r.text
+    r = client.post("/equipment/FL-03/defects/1/close", data={"closed_by": "M-201", "notes": "New horn"})
+    assert "Defect closed." in r.text and "defect closed: Horn works" in r.text
+    assert "Open defects (1)" in client.get("/").text
 
 
 def test_check_form_errors_keep_answers(client):

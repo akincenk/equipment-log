@@ -7,15 +7,16 @@ A small web app for the equipment a team shares: forklifts, pallet jacks, ladder
 
 ## Who it is for
 
-Supervisors and maintenance leads in small warehouses, stockrooms, workshops and stores. A common way to track this is a paper checklist on a clipboard next to the charger and a spreadsheet of service dates, which makes it hard to answer three questions at the start of a shift: what is out of service and why, what maintenance is overdue, and what has not been checked today. The start page of equipment-log answers exactly those three.
+Supervisors and maintenance leads in small warehouses, stockrooms, workshops and stores. A common way to track this is a paper checklist on a clipboard next to the charger and a spreadsheet of service dates, which makes it hard to answer three questions at the start of a shift: what is out of service and why, what maintenance is overdue, and what has not been checked today. The start page of equipment-log answers those three and lists the smaller defects that are still open.
 
 ## What it does
 
 - **Pre-use checks** from a checklist per kind of equipment (forklift, ladder, ...). Every item is answered OK, Fail or Not applicable, with a staff ID.
 - **Critical items.** A failed critical item (brakes, forks, ladder rails) takes the equipment out of service at once. A failed non-critical item (horn, label) is saved as a defect and the check still passes.
+- **Open defects.** A defect stays on the start page until maintenance closes it with a note, also when a later check passes that item. A later check that fails it again is added to the same defect. Defects open for more than 7 days are highlighted (`serve --defect-days` changes that).
 - **Out of service until fixed.** Equipment goes back in service only with a maintenance record that says what was fixed and by whom. After that it needs a new pre-use check before it counts as checked today.
 - **Scheduled maintenance** with a fixed interval in days (monthly ladder inspection, annual thorough examination). A late paper record for an older date never moves the next due date backwards. A task with no record yet is shown first as "never done" and counts as overdue.
-- **History** per piece of equipment (checks, maintenance, and who took it out of service by hand and why), and a **CSV export** of every answered item for audits (cells that a spreadsheet would run as formulas are prefixed with `'`).
+- **History** per piece of equipment (checks, maintenance, closed defects, and who took it out of service by hand and why), and a **CSV export** of every answered item for audits (cells that a spreadsheet would run as formulas are prefixed with `'`). Rows of a failed non-critical item say whether the defect is open or closed, when, by whom and with what note.
 - A command line for setup and for a cron job: `equipment-log due` exits with code 2 when something is overdue.
 
 - **Login with a staff ID and a PIN**, and three roles (see [Accounts](#accounts)). Checks and repairs are recorded under the ID that is logged in.
@@ -70,7 +71,7 @@ equipment-log --db demo.db serve
 | `user add STAFF --role ROLE` | add an account (asks for the PIN) |
 | `user set STAFF [--role] [--pin] [--disable \| --enable]` | change an account |
 | `user list` | list accounts |
-| `serve [--host] [--port]` | run the web app (default 127.0.0.1:8000) |
+| `serve [--host] [--port] [--defect-days 7]` | run the web app (default 127.0.0.1:8000) |
 
 ### Accounts
 
@@ -85,7 +86,7 @@ equipment-log --db site.db user add M-201 --role maintenance
 | Role | Can do |
 | --- | --- |
 | `inspector` | see everything, save pre-use checks, take equipment out of service |
-| `maintenance` | the same, plus record and add tasks and return equipment to service |
+| `maintenance` | the same, plus record and add tasks, close defects and return equipment to service |
 | `admin` | the same, plus add equipment |
 
 The command asks for the PIN (6 to 12 digits) without showing it. In a script it reads the PIN from standard input. After five wrong PINs in a row an account is locked for 5 minutes; `user set STAFF --pin` sets a new PIN and lifts the lock. A login lasts 12 hours. The command line itself does not ask for a login: whoever can write the database file can change everything in it.

@@ -38,6 +38,16 @@ class Due:
         return self.days is None or self.days < 0
 
 
+@dataclass
+class Defect:
+    id: int
+    code: str
+    equipment: str
+    item: str
+    reports: list[sqlite3.Row]  # the checks that reported it, oldest first: performed_at, inspector, notes
+    days: int  # since the first report
+
+
 def stamp(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -230,6 +240,8 @@ def record_inspection(
 ) -> dict:
     """Save a pre-use check. A failed critical item takes the equipment out of service.
 
+    A failed non-critical item opens a defect, or is added to the one already open for that item.
+
     Returns {"id", "passed", "failed": [texts], "taken_out": bool}.
     """
     equipment = get_equipment(conn, code)
@@ -260,6 +272,16 @@ def record_inspection(
                 for pos, item in enumerate(items, 1)
             ],
         )
+        for text in {item["text"] for item in failed if not item["critical"]}:
+            conn.execute(
+                "INSERT INTO defect (equipment_id, item_text) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                (equipment["id"], text),
+            )
+            conn.execute(
+                "INSERT INTO defect_report (inspection_id, defect_id)"
+                " SELECT ?, id FROM defect WHERE equipment_id = ? AND item_text = ? AND closed_at IS NULL",
+                (cur.lastrowid, equipment["id"], text),
+            )
         if taken_out:
             conn.execute(
                 "UPDATE equipment SET out_of_service = 1, out_of_service_reason = ?, out_of_service_since = ?"
@@ -272,6 +294,47 @@ def record_inspection(
         "failed": [item["text"] for item in failed],
         "taken_out": taken_out,
     }
+
+
+# Defects
+
+
+def open_defects(conn: sqlite3.Connection, today: date) -> list[Defect]:
+    """Every open defect with the checks that reported it, the longest open first."""
+    rows = conn.execute(
+        """
+        SELECT d.id, e.code, e.name, d.item_text, i.performed_at, i.inspector, i.notes
+        FROM defect d
+        JOIN equipment e ON e.id = d.equipment_id
+        JOIN defect_report r ON r.defect_id = d.id
+        JOIN inspection i ON i.id = r.inspection_id
+        WHERE d.closed_at IS NULL
+        ORDER BY i.performed_at, i.id, e.code, d.id
+        """
+    )
+    found: dict[int, Defect] = {}
+    for row in rows:
+        if row["id"] not in found:
+            days = (today - date.fromisoformat(row["performed_at"][:10])).days
+            found[row["id"]] = Defect(row["id"], row["code"], row["name"], row["item_text"], [], days)
+        found[row["id"]].reports.append(row)
+    return list(found.values())
+
+
+def close_defect(
+    conn: sqlite3.Connection, code: str, defect_id: int, closed_by: str, notes: str, now: datetime
+) -> None:
+    equipment = get_equipment(conn, code)
+    closed_by = clean_staff(closed_by)
+    notes = _clean(notes, "What was done", 500)
+    with conn:
+        closed = conn.execute(
+            "UPDATE defect SET closed_at = ?, closed_by = ?, closing_notes = ?"
+            " WHERE id = ? AND equipment_id = ? AND closed_at IS NULL",
+            (stamp(now), closed_by, notes, defect_id, equipment["id"]),
+        ).rowcount
+    if not closed:
+        raise LogError(f"{equipment['code']} has no open defect {defect_id}. It may be closed already.")
 
 
 # Scheduled maintenance
@@ -380,7 +443,7 @@ def due_list(conn: sqlite3.Connection, today: date, within_days: int | None = 7)
 
 
 def history(conn: sqlite3.Connection, code: str, limit: int = 50) -> list[dict]:
-    """Inspections, maintenance records and times taken out by hand for one piece of equipment, newest first."""
+    """Checks, maintenance, closed defects and times taken out by hand for one piece of equipment, newest first."""
     equipment = get_equipment(conn, code)
     events = []
     for row in conn.execute(
@@ -439,6 +502,21 @@ def history(conn: sqlite3.Connection, code: str, limit: int = 50) -> list[dict]:
                 "notes": "",
             }
         )
+    for row in conn.execute(
+        "SELECT * FROM defect WHERE equipment_id = ? AND closed_at IS NOT NULL"
+        " ORDER BY closed_at DESC, id DESC LIMIT ?",
+        (equipment["id"], limit),
+    ):
+        events.append(
+            {
+                "when": row["closed_at"][:16],
+                "order": (row["closed_at"][:10], row["closed_at"], 1),
+                "type": "defect closed",
+                "who": row["closed_by"],
+                "summary": row["item_text"],
+                "notes": row["closing_notes"],
+            }
+        )
     # Same day: in the order they were entered (same second: the repair after the check that found the fault).
     # A late entry for an earlier day stays on that day.
     events.sort(key=lambda e: e["order"], reverse=True)
@@ -453,16 +531,25 @@ def _cell(value: object) -> object:
 
 
 def inspections_csv(conn: sqlite3.Connection, since: date, until: date) -> str:
-    """One row per answered item between two dates (inclusive), for audits."""
+    """One row per answered item between two dates (inclusive), for audits.
+
+    A failed non-critical item also says whether its defect is open or closed now.
+    """
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(["performed_at", "code", "equipment", "inspector", "passed", "item", "critical", "answer", "notes"])
+    writer.writerow(
+        ["performed_at", "code", "equipment", "inspector", "passed", "item", "critical", "answer", "notes"]
+        + ["defect", "closed_at", "closed_by", "closing_notes"]
+    )
     rows = conn.execute(
         """
-        SELECT i.performed_at, e.code, e.name, i.inspector, i.passed, a.item_text, a.critical, a.answer, i.notes
+        SELECT i.performed_at, e.code, e.name, i.inspector, i.passed, a.item_text, a.critical, a.answer, i.notes,
+            d.id, d.closed_at, d.closed_by, d.closing_notes
         FROM inspection i
         JOIN equipment e ON e.id = i.equipment_id
         JOIN inspection_answer a ON a.inspection_id = i.id
+        LEFT JOIN (defect_report r JOIN defect d ON d.id = r.defect_id)
+            ON r.inspection_id = i.id AND d.item_text = a.item_text AND a.answer = 'fail' AND a.critical = 0
         WHERE substr(i.performed_at, 1, 10) BETWEEN ? AND ?
         ORDER BY i.performed_at, e.code, a.position
         """,
@@ -472,5 +559,6 @@ def inspections_csv(conn: sqlite3.Connection, since: date, until: date) -> str:
         writer.writerow(
             [_cell(v) for v in (row[0], row[1], row[2], row[3], "yes" if row[4] else "no", row[5])]
             + ["yes" if row[6] else "no", row[7], _cell(row[8])]
+            + ["" if row[9] is None else "closed" if row[10] else "open", row[10], _cell(row[11]), _cell(row[12])]
         )
     return out.getvalue()

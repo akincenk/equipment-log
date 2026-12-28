@@ -1,3 +1,5 @@
+import csv
+import io
 from datetime import date, datetime
 
 import pytest
@@ -107,13 +109,83 @@ def test_upgrade_keeps_the_reason_of_equipment_already_out(tmp_path):
             (code, out, reason, since),
         )
     conn.commit()
-    assert migrate(conn) == ["0003_taken_out.sql"]
+    assert migrate(conn)[0] == "0003_taken_out.sql"
     store.return_to_service(conn, "LD-02", "M-201", "New step", NOW)
     assert [(e["when"], e["who"], e["summary"]) for e in store.history(conn, "LD-02")] == [
         ("2026-11-23", "M-201", "repair, returned to service"),
         ("2026-11-20 08:00", "", "Bent step 3"),
     ]
     assert store.history(conn, "FL-03") == store.history(conn, "SC-01") == []
+    conn.close()
+
+
+def test_defect_stays_open_until_maintenance_closes_it(conn):
+    day = [datetime(2026, 11, 20 + n, 7, 30) for n in range(5)]
+    horn = answers(conn, "FL-03", ["Horn"])
+    # A critical fail is handled by the out-of-service rule, only the horn becomes a defect.
+    store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Brakes", "Horn"]), "weak", day[0])
+    store.record_inspection(conn, "FL-03", "S-105", horn, "weaker", day[1])
+    store.record_inspection(conn, "FL-03", "S-106", answers(conn, "FL-03"), "", day[2])
+    [defect] = store.open_defects(conn, day[3].date())
+    assert (defect.code, defect.item, defect.days) == ("FL-03", "Horn works", 3)
+    assert [(r["inspector"], r["notes"]) for r in defect.reports] == [("S-104", "weak"), ("S-105", "weaker")]
+
+    with pytest.raises(store.LogError, match="What was done is required"):
+        store.close_defect(conn, "FL-03", defect.id, "M-201", " ", day[3])
+    with pytest.raises(store.LogError, match="LD-01 has no open defect"):
+        store.close_defect(conn, "LD-01", defect.id, "M-201", "New horn", day[3])
+    store.close_defect(conn, "fl-03", defect.id, "M-201", "New horn", day[3])
+    with pytest.raises(store.LogError, match="closed already"):
+        store.close_defect(conn, "FL-03", defect.id, "M-202", "Again", day[3])
+    assert store.open_defects(conn, day[3].date()) == []
+    event = store.history(conn, "FL-03")[0]
+    assert (event["type"], event["summary"], event["who"], event["notes"]) == (
+        "defect closed", "Horn works", "M-201", "New horn",
+    )  # fmt: skip
+
+    # The same item failing again after that is a new defect.
+    store.record_inspection(conn, "FL-03", "S-104", horn, "quiet again", day[4])
+    [again] = store.open_defects(conn, day[4].date())
+    assert again.id != defect.id and again.days == 0 and len(again.reports) == 1
+
+    rows = list(csv.DictReader(io.StringIO(store.inspections_csv(conn, day[0].date(), day[4].date()))))
+    assert len(rows) == 4 * 10
+    assert [
+        (r["performed_at"][:10], r["defect"], r["closed_at"], r["closed_by"], r["closing_notes"])
+        for r in rows
+        if r["defect"]
+    ] == [
+        ("2026-11-20", "closed", "2026-11-23 07:30:00", "M-201", "New horn"),
+        ("2026-11-21", "closed", "2026-11-23 07:30:00", "M-201", "New horn"),
+        ("2026-11-24", "open", "", "", ""),
+    ]
+
+
+def test_same_item_text_twice_is_one_defect(conn):
+    store.import_checklists(conn, {"checklists": {"ladder": {"title": "L", "items": ["Label", "Label"]}}})
+    store.record_inspection(conn, "LD-01", "S-104", answers(conn, "LD-01", ["Label"]), "gone", NOW)
+    [defect] = store.open_defects(conn, NOW.date())
+    assert len(defect.reports) == 1
+    assert store.inspections_csv(conn, NOW.date(), NOW.date()).count(",open,") == 2
+
+
+def test_upgrade_opens_the_defects_of_the_last_check(tmp_path):
+    conn = connect(tmp_path / "old.db")
+    for number, _, sql in migrations()[:3]:
+        conn.executescript(f"{sql}\nPRAGMA user_version = {number};")
+    conn.executescript("""
+        INSERT INTO equipment (id, code, name, kind, created_at) VALUES
+            (1, 'FL-03', 'x', 'x', '2026-11-01'), (2, 'LD-01', 'x', 'x', '2026-11-01');
+        INSERT INTO inspection (id, equipment_id, inspector, performed_at, passed, notes) VALUES
+            (1, 1, 'S-104', '2026-11-20 07:30:00', 1, 'lamp out'), (2, 1, 'S-105', '2026-11-21 07:30:00', 0, 'horn'),
+            (3, 2, 'S-104', '2026-11-20 07:30:00', 1, 'label'), (4, 2, 'S-104', '2026-11-21 07:30:00', 1, '');
+        INSERT INTO inspection_answer (inspection_id, item_text, critical, answer, position) VALUES
+            (1, 'Lights', 0, 'fail', 1), (2, 'Lights', 0, 'ok', 1), (2, 'Horn', 0, 'fail', 2),
+            (2, 'Brakes', 1, 'fail', 3), (3, 'Label', 0, 'fail', 1), (4, 'Label', 0, 'ok', 1);
+    """)
+    migrate(conn)
+    [defect] = store.open_defects(conn, NOW.date())
+    assert (defect.code, defect.item, [r["inspector"] for r in defect.reports]) == ("FL-03", "Horn", ["S-105"])
     conn.close()
 
 

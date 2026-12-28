@@ -49,7 +49,8 @@ def _same_origin(request: Request) -> bool:
     return True
 
 
-def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now) -> FastAPI:
+def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now, defect_days: int = 7) -> FastAPI:
+    """Defects open for more than `defect_days` days are highlighted."""
     app = FastAPI(title="equipment-log", docs_url=None, redoc_url=None, openapi_url=None)
     conn = open_db(db_path)
     templates = Jinja2Templates(directory=HERE / "templates")
@@ -63,6 +64,7 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
         context.setdefault("error", "")
         user = request.state.user
         context["user"] = user
+        context["defect_days"] = defect_days
         context["can"] = lambda role: user is None or accounts.allowed(user["role"], role)
         return templates.TemplateResponse(request, name, context, status_code=status_code)
 
@@ -144,6 +146,7 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
             out=[e for e in equipment if e["out_of_service"]],
             unchecked=[e for e in equipment if not e["out_of_service"] and not e["checked_today"]],
             due=store.due_list(conn, day, within_days=14),
+            defects=store.open_defects(conn, day),
             today=day,
         )
 
@@ -180,6 +183,7 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
             status_code,
             e=equipment,
             tasks=store.tasks_for(conn, code, today()),
+            defects=[d for d in store.open_defects(conn, today()) if d.code == equipment["code"]],
             events=store.history(conn, code),
             has_checklist=bool(items),
             today=today(),
@@ -228,7 +232,7 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
         elif not result["passed"]:
             message = "Check saved. Critical items failed; it was already out of service."
         elif result["failed"]:
-            message = "Check passed with defects. Report them to maintenance."
+            message = "Check passed with defects. They stay on the open defects list until maintenance closes them."
         else:
             message = "Check passed."
         return back(f"/equipment/{quote(code)}", message)
@@ -252,6 +256,17 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
         except store.LogError as exc:
             return _form_error(request, code, exc)
         return back(f"/equipment/{quote(code)}", f"{code} is back in service.")
+
+    @app.post("/equipment/{code}/defects/{defect_id}/close", dependencies=[_need("maintenance")])
+    async def defect_close(request: Request, code: str, defect_id: int):
+        form = await request.form()
+        try:
+            store.close_defect(
+                conn, code, defect_id, _staff(request, form, "closed_by"), form.get("notes", ""), clock()
+            )
+        except store.LogError as exc:
+            return _form_error(request, code, exc)
+        return back(f"/equipment/{quote(code)}", "Defect closed.")
 
     @app.post("/equipment/{code}/tasks", dependencies=[_need("maintenance")])
     async def task_add(request: Request, code: str):
