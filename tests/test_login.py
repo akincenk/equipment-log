@@ -66,6 +66,9 @@ def failing_check(app):
 POSTS = {
     # route: (lowest role, form)
     "/equipment": ("admin", {"code": "LD-01", "name": "Ladder 1", "kind": "ladder"}),
+    "/equipment/{code}/edit": ("admin", {"name": "Reach truck 3b", "kind": "forklift"}),
+    "/equipment/{code}/retire": ("admin", {}),
+    "/equipment/{code}/reactivate": ("admin", {}),
     "/equipment/{code}/check": ("inspector", None),
     "/equipment/{code}/out": ("inspector", {"reason": "Oil leak"}),
     "/equipment/{code}/return": ("maintenance", {"notes": "Bled brakes"}),
@@ -87,6 +90,8 @@ def test_role_boundaries(site, route, staff_id):
     conn = site.state.conn
     if route.endswith("/return"):
         store.take_out_of_service(conn, "FL-03", "S-104", "Oil leak", NOW)
+    if route.endswith("/reactivate"):
+        store.retire_equipment(conn, "FL-03", NOW.date())
     if route.endswith("/close"):
         store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Horn"]), "horn weak", NOW)
     client = client_for(site, staff_id)
@@ -107,6 +112,8 @@ def test_pages_show_only_what_the_role_can_do(site):
     assert "Add a task" not in page and "Record it" not in page
     assert "horn weak" in page and "Close defect" not in page
     assert "Add equipment" not in client_for(site, "M-201").get("/equipment").text
+    assert "Edit or retire" not in client_for(site, "M-201").get("/equipment/FL-03").text
+    assert "Edit or retire" in client_for(site, "A-001").get("/equipment/FL-03").text
     page = client_for(site, "M-201").get("/equipment/FL-03").text
     assert "Add a task" in page and "Record it" in page and 'name="done_by"' not in page
     assert "Close defect" in page and 'name="closed_by"' not in page

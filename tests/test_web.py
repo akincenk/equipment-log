@@ -84,6 +84,30 @@ def test_open_defects_on_the_start_page(client):
     assert "Open defects (1)" in client.get("/").text
 
 
+def test_edit_retire_and_reactivate(client):
+    add(client)
+    r = client.post("/equipment/FL-03/edit", data={"name": "Reach truck 3b", "kind": "forklift", "location": "Dock C"})
+    assert "Changes saved." in r.text and "FL-03 Reach truck 3b" in r.text and "forklift, Dock C" in r.text
+    r = client.post("/equipment/FL-03/edit", data={"name": "", "kind": "forklift"})
+    assert r.status_code == 400 and "Name is required" in r.text
+
+    client.post("/equipment/FL-03/tasks", data={"title": "Service", "interval_days": "30"})
+    r = client.post("/equipment/FL-03/retire")
+    assert "Retired on 2026-11-23" in r.text and "Pre-use check" not in r.text and "Take out of" not in r.text
+    assert "FL-03" not in client.get("/").text and "/equipment/FL-03" not in client.get("/equipment").text
+    assert "This equipment is retired." in client.get("/equipment/FL-03/check").text
+    page = client.get("/equipment?retired=1").text
+    assert "retired 2026-11-23" in page and 'hx-get="/equipment?retired=1"' in page and "Add equipment" not in page
+    r = client.post("/equipment/FL-03/out", data={"taken_out_by": "S-104", "reason": "Oil leak"})
+    assert r.status_code == 400 and "Reactivate it first" in r.text
+
+    r = client.post("/tasks/1/done", data={"code": "FL-03", "done_by": "M-201"}, headers={"HX-Request": "true"})
+    assert r.status_code == 404 and r.headers["HX-Refresh"] == "true"
+
+    assert "In service." in client.post("/equipment/FL-03/reactivate").text
+    assert "Check FL-03" in client.get("/").text
+
+
 def test_check_form_errors_keep_answers(client):
     add(client)
     conn = client.app.state.conn

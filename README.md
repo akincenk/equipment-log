@@ -15,6 +15,7 @@ Supervisors and maintenance leads in small warehouses, stockrooms, workshops and
 - **Critical items.** A failed critical item (brakes, forks, ladder rails) takes the equipment out of service at once. A failed non-critical item (horn, label) is saved as a defect and the check still passes.
 - **Open defects.** A defect stays on the start page until maintenance closes it with a note, also when a later check passes that item. A later check that fails it again is added to the same defect. Defects open for more than 7 days are highlighted (`serve --defect-days` changes that).
 - **Out of service until fixed.** Equipment goes back in service only with a maintenance record that says what was fixed and by whom. After that it needs a new pre-use check before it counts as checked today.
+- **Edit and retire equipment.** Name, kind and location can be changed; the code cannot, because it is painted on the equipment. Retired equipment is hidden from the start page, the equipment list and `due`, takes no new records, keeps its history and stays in the export. It can be reactivated. Nothing is deleted.
 - **Scheduled maintenance** with a fixed interval in days (monthly ladder inspection, annual thorough examination). A late paper record for an older date never moves the next due date backwards. A task with no record yet is shown first as "never done" and counts as overdue.
 - **History** per piece of equipment (checks, maintenance, closed defects, and who took it out of service by hand and why), and a **CSV export** of every answered item for audits (cells that a spreadsheet would run as formulas are prefixed with `'`). Rows of a failed non-critical item say whether the defect is open or closed, when, by whom and with what note.
 - A command line for setup and for a cron job: `equipment-log due` exits with code 2 when something is overdue.
@@ -87,7 +88,7 @@ equipment-log --db site.db user add M-201 --role maintenance
 | --- | --- |
 | `inspector` | see everything, save pre-use checks, take equipment out of service |
 | `maintenance` | the same, plus record and add tasks, close defects and return equipment to service |
-| `admin` | the same, plus add equipment |
+| `admin` | the same, plus add, edit, retire and reactivate equipment |
 
 The command asks for the PIN (6 to 12 digits) without showing it. In a script it reads the PIN from standard input. After five wrong PINs in a row an account is locked for 5 minutes; `user set STAFF --pin` sets a new PIN and lifts the lock. A login lasts 12 hours. The command line itself does not ask for a login: whoever can write the database file can change everything in it.
 
