@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta
 
 import pytest
@@ -181,6 +182,29 @@ def test_stacked_rows_name_their_columns(client):
     add(client)
     client.post("/equipment/FL-03/tasks", data={"title": "Service", "interval_days": "30"})
     page = client.get("/equipment").text
-    assert 'class="stacked"' in page and '<td data-label="Status">in service' in page
+    assert 'class="stacked"' in page and 'data-label="Status">in service' in page
     page = client.get("/equipment/FL-03").text
-    assert 'class="stacked"' in page and '<td data-label="Due">never done' in page
+    assert 'class="stacked"' in page and 'data-label="Due">never done' in page
+
+
+def test_stacked_tables_keep_their_roles_and_the_done_button_its_focus(client):
+    """display: block can hide a table from screen readers; htmx restores the focus by id after it swaps the row."""
+    add(client)
+    client.post("/equipment/FL-03/tasks", data={"title": "Service", "interval_days": "30"})
+    done = {"code": "FL-03", "done_by": "M-201"}
+    row = client.post("/tasks/1/done", data=done, headers={"HX-Request": "true"}).text
+    stacked = (
+        client.get("/equipment/FL-03").text.partition('<table class="stacked" role="table">')[2].partition("</table>")
+    )
+    pages = [client.get("/equipment").text, client.get("/equipment?q=nothing").text, row, stacked[0]]
+    for page in pages:
+        for tag, role in {
+            "thead": "rowgroup",
+            "tbody": "rowgroup",
+            "tr": "row",
+            "th": "columnheader",
+            "td": "cell",
+        }.items():
+            tags = re.findall(rf"<{tag}\b[^>]*>", page)
+            assert all(f'role="{role}"' in t for t in tags), tags
+    assert all('<button id="done-1">' in page for page in (row, stacked[0]))

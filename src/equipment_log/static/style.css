@@ -2,8 +2,8 @@ body { font-family: system-ui, sans-serif; margin: 0; line-height: 1.4; color: #
 header { background: #1f3a5f; padding: 0.5rem 1rem; }
 header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; color: #fff; }
 header .inline { align-items: center; }
-header button { border: 1px solid #fff; padding: 0.2rem 0.6rem; }
-header a { color: #fff; margin-right: 1rem; }
+header button { border: 1px solid #fff; }
+header a { color: #fff; margin-right: 1rem; display: inline-block; padding: 0.8rem 0; }
 main { padding: 1rem; max-width: 60rem; }
 table { border-collapse: collapse; width: 100%; margin: 0.5rem 0 1rem; }
 th, td { border-bottom: 1px solid #ccc; padding: 0.35rem; text-align: left; vertical-align: top; }
@@ -14,11 +14,23 @@ th, td { border-bottom: 1px solid #ccc; padding: 0.35rem; text-align: left; vert
 .stack { display: grid; gap: 0.5rem; max-width: 28rem; }
 .inline { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: end; }
 fieldset { border: 1px solid #ccc; }
-.choice { margin-right: 1rem; }
-input, textarea, button { font: inherit; padding: 0.35rem; }
+/* Controls are at least 3rem (48 px) high, for gloved hands on a phone. */
+input, textarea, button { font: inherit; padding: 0.35rem; min-height: 3rem; box-sizing: border-box; }
+input, textarea { border: 1px solid #767676; }
+summary { padding: 0.8rem 0; }
+fieldset { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.choice { display: flex; align-items: center; gap: 0.5rem; flex: 1 0 auto; min-height: 3rem; padding: 0 0.75rem; border: 1px solid #767676; }
+.choice input { min-height: 0; width: 1.5rem; height: 1.5rem; margin: 0; }
+.choice:has(:checked) { background: #e3ebf5; border-color: #1f3a5f; }
 button, .button { background: #1f3a5f; color: #fff; border: 0; padding: 0.45rem 0.9rem; text-decoration: none; }
-a:focus, button:focus, input:focus, textarea:focus { outline: 3px solid #f2a900; }
-/* These tables are wider than a phone: one block per row there, with the column names from data-label. */
+a.button { display: inline-block; padding: 0.8rem 0.9rem; }
+a:focus, button:focus, input:focus, textarea:focus, summary:focus { outline: 3px solid #b45309; outline-offset: 2px; }
+header :focus { outline-color: #f2a900; }
+@media (pointer: coarse) {
+  li a, td a, p a { display: inline-block; min-width: 3rem; padding: 0.8rem 0; }
+}
+/* These tables are wider than a phone: one block per row there, with the column names from data-label.
+   Browsers may drop the table roles of display: block, so the templates set them with role. */
 @media (max-width: 40rem) {
   .stacked thead { display: none; }
   .stacked, .stacked tbody, .stacked tr, .stacked td { display: block; }

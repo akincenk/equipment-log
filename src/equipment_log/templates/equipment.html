@@ -6,9 +6,9 @@
 <label for="q">Search</label>
 <input id="q" name="q" type="search" value="{{ q }}" autocomplete="off"
        hx-get="/equipment{% if retired %}?retired=1{% endif %}" hx-trigger="input changed delay:300ms, search" hx-target="#rows">
-<table class="stacked">
-  <thead><tr><th scope="col">Code</th><th scope="col">Name</th><th scope="col">Kind</th><th scope="col">Location</th><th scope="col">Status</th><th scope="col">Last check</th></tr></thead>
-  <tbody id="rows">{% include "_equipment_rows.html" %}</tbody>
+<table class="stacked" role="table">
+  <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Code</th><th scope="col" role="columnheader">Name</th><th scope="col" role="columnheader">Kind</th><th scope="col" role="columnheader">Location</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader">Last check</th></tr></thead>
+  <tbody id="rows" role="rowgroup">{% include "_equipment_rows.html" %}</tbody>
 </table>
 
 {% if can("admin") and not retired %}

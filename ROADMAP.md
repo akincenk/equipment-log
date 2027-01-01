@@ -25,4 +25,4 @@ Planned work, about 29 hours in total. Each item has a GitHub issue with the lab
 
 11. **Backup command and container image** (about 2 h). `equipment-log backup FILE` using SQLite's online backup API, a Dockerfile with a non-root user and a volume for the database, and docs for a small office server.
 12. **Browser test in CI** (about 2 h). A Playwright smoke test that runs a check on a phone-sized viewport, fails a critical item, records the repair and confirms the start page.
-13. **Accessibility and phone layout pass** (about 1.5 h). Run axe on every page, fix what it finds, make radio buttons large enough for gloved hands, and check keyboard-only use.
+13. **Accessibility and phone layout pass** (about 1.5 h). Run axe on every page, fix what it finds, make radio buttons large enough for gloved hands, and check keyboard-only use. **Done:** axe reports nothing on any page at 320, 390 and 1000 px, the answers of a check are 48 px high, the focus outline is visible on white, and the focus stays on the button after a task is recorded.
