@@ -74,6 +74,8 @@ POSTS = {
     "/equipment/{code}/return": ("maintenance", {"notes": "Bled brakes"}),
     "/equipment/{code}/defects/{defect_id}/close": ("maintenance", {"notes": "New horn"}),
     "/equipment/{code}/tasks": ("maintenance", {"title": "Annual exam", "interval_days": "365"}),
+    "/checklists/{checklist_id}/items": ("admin", {"version": "1", "text": "Mirrors clean"}),
+    "/checklists/{checklist_id}/items/{item_id}": ("admin", {"version": "1", "action": "down"}),
     "/tasks/{task_id}/done": ("maintenance", {"code": "FL-03"}),
 }
 
@@ -96,11 +98,13 @@ def test_role_boundaries(site, route, staff_id):
         store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Horn"]), "horn weak", NOW)
     client = client_for(site, staff_id)
     before = list(conn.iterdump())
-    r = client.post(route.format(code="FL-03", task_id=1, defect_id=1), data=form or failing_check(site))
+    r = client.post(
+        route.format(code="FL-03", task_id=1, defect_id=1, checklist_id=1, item_id=1), data=form or failing_check(site)
+    )
     if accounts.allowed(ROLES[staff_id], needed):
         assert r.status_code == 303 and list(conn.iterdump()) != before
     else:
-        assert r.status_code == 403 and f"needs the role {needed}" in r.text
+        assert r.status_code == 403 and f"needs the role {needed}" in r.text and "<h1>" in r.text
         assert list(conn.iterdump()) == before
 
 
@@ -112,6 +116,10 @@ def test_pages_show_only_what_the_role_can_do(site):
     assert "Add a task" not in page and "Record it" not in page
     assert "horn weak" in page and "Close defect" not in page
     assert "Add equipment" not in client_for(site, "M-201").get("/equipment").text
+    assert client_for(site, "M-201").get("/checklists").status_code == 403
+    assert client_for(site, "M-201").get("/checklists/1").status_code == 403
+    assert ">Checklists</a>" not in client_for(site, "M-201").get("/").text
+    assert ">Checklists</a>" in client_for(site, "A-001").get("/checklists").text
     assert "Edit or retire" not in client_for(site, "M-201").get("/equipment/FL-03").text
     assert "Edit or retire" in client_for(site, "A-001").get("/equipment/FL-03").text
     page = client_for(site, "M-201").get("/equipment/FL-03").text
@@ -150,7 +158,9 @@ def test_nothing_is_readable_or_writable_without_login(site):
         if not isinstance(route, APIRoute) or route.path in ("/login", "/logout"):
             continue
         for method in route.methods:
-            r = client.request(method, route.path.format(code="FL-03", task_id=1, defect_id=1))
+            r = client.request(
+                method, route.path.format(code="FL-03", task_id=1, defect_id=1, checklist_id=1, item_id=1)
+            )
             assert r.status_code == 303 and r.headers["location"].startswith("/login?"), route.path
             assert "FL-03" not in r.text
     assert list(site.state.conn.iterdump()) == before

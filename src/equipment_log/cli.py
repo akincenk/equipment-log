@@ -147,7 +147,7 @@ def _run(args: argparse.Namespace) -> int:
             raise store.LogError(f"{args.file}: {exc}") from None
         for kind in store.import_checklists(conn, data):
             _, items = store.checklist_for(conn, kind)
-            print(f"{kind}: {len(items)} items")
+            print(f"{kind}: {len(items)} items, version {items[0]['version']}")
         return 0
 
     if args.command == "add":

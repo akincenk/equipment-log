@@ -12,6 +12,7 @@ Supervisors and maintenance leads in small warehouses, stockrooms, workshops and
 ## What it does
 
 - **Pre-use checks** from a checklist per kind of equipment (forklift, ladder, ...). Every item is answered OK, Fail or Not applicable, with a staff ID.
+- **Checklist editor** for admins: add, reorder and retire items and mark them critical. Every change gives the checklist a new version number, and every check is saved with the version it was answered with (the last column of the export). A check form that was open while the checklist changed is refused and has to be answered again.
 - **Critical items.** A failed critical item (brakes, forks, ladder rails) takes the equipment out of service at once. A failed non-critical item (horn, label) is saved as a defect and the check still passes.
 - **Open defects.** A defect stays on the start page until maintenance closes it with a note, also when a later check passes that item. A later check that fails it again is added to the same defect. Defects open for more than 7 days are highlighted (`serve --defect-days` changes that).
 - **Out of service until fixed.** Equipment goes back in service only with a maintenance record that says what was fixed and by whom. After that it needs a new pre-use check before it counts as checked today.
@@ -88,7 +89,7 @@ equipment-log --db site.db user add M-201 --role maintenance
 | --- | --- |
 | `inspector` | see everything, save pre-use checks, take equipment out of service |
 | `maintenance` | the same, plus record and add tasks, close defects and return equipment to service |
-| `admin` | the same, plus add, edit, retire and reactivate equipment |
+| `admin` | the same, plus add, edit, retire and reactivate equipment, and edit checklists |
 
 The command asks for the PIN (6 to 12 digits) without showing it. In a script it reads the PIN from standard input. After five wrong PINs in a row an account is locked for 5 minutes; `user set STAFF --pin` sets a new PIN and lifts the lock. A login lasts 12 hours. The command line itself does not ask for a login: whoever can write the database file can change everything in it.
 
@@ -103,7 +104,7 @@ items = [
 ]
 ```
 
-Loading a file again replaces the items of each kind in it. Past checks keep the item text they were answered with.
+Loading a file again replaces the items of each kind in it, including changes made in the web app, and makes a new version only when the items really differ. New kinds are added with a file; the web app edits existing ones. Past checks keep the item text they were answered with.
 
 ## Security notes
 

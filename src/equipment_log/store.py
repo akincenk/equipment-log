@@ -229,7 +229,8 @@ def return_to_service(conn: sqlite3.Connection, code: str, done_by: str, notes: 
 def import_checklists(conn: sqlite3.Connection, data: dict) -> list[str]:
     """Load checklists from parsed TOML: [checklists.<kind>] title = "...", items = ["text" | {text, critical}].
 
-    Re-importing a kind replaces its items. Past inspections keep the item text they were answered with.
+    Re-importing a kind replaces its items, which makes a new version unless they are the same.
+    Past inspections keep the item text they were answered with.
     """
     checklists = data.get("checklists")
     if not isinstance(checklists, dict) or not checklists:
@@ -262,36 +263,125 @@ def import_checklists(conn: sqlite3.Connection, data: dict) -> list[str]:
                 " ON CONFLICT (kind) DO UPDATE SET title = excluded.title",
                 (kind, title),
             )
+            loaded.append(kind)
+            _, current = checklist_for(conn, kind)
+            if [(item["text"], bool(item["critical"])) for item in current] == parsed:
+                continue
+            if current:
+                conn.execute("UPDATE checklist SET version = version + 1 WHERE kind = ?", (kind,))
             checklist_id = conn.execute("SELECT id FROM checklist WHERE kind = ?", (kind,)).fetchone()[0]
-            conn.execute("DELETE FROM checklist_item WHERE checklist_id = ?", (checklist_id,))
+            # Not deleted: SQLite would give their ids to new items, and an open check form would answer those.
+            conn.execute("UPDATE checklist_item SET active = 0 WHERE checklist_id = ?", (checklist_id,))
             conn.executemany(
                 "INSERT INTO checklist_item (checklist_id, position, text, critical) VALUES (?, ?, ?, ?)",
                 [(checklist_id, pos, text, int(crit)) for pos, (text, crit) in enumerate(parsed, 1)],
             )
-            loaded.append(kind)
     return loaded
 
 
 def checklist_for(conn: sqlite3.Connection, kind: str) -> tuple[str, list[sqlite3.Row]]:
-    row = conn.execute("SELECT id, title FROM checklist WHERE kind = ?", (kind,)).fetchone()
+    """The title and the items in use. Every item row carries the version of the checklist."""
+    row = conn.execute("SELECT id, title, version FROM checklist WHERE kind = ?", (kind,)).fetchone()
     if row is None:
         return "", []
     items = conn.execute(
-        "SELECT id, text, critical FROM checklist_item WHERE checklist_id = ? AND active = 1 ORDER BY position",
-        (row["id"],),
+        "SELECT id, text, critical, position, ? AS version FROM checklist_item"
+        " WHERE checklist_id = ? AND active = 1 ORDER BY position",
+        (row["version"], row["id"]),
     ).fetchall()
     return row["title"], items
+
+
+def list_checklists(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT c.*, (SELECT COUNT(*) FROM checklist_item i WHERE i.checklist_id = c.id AND i.active = 1) AS items"
+        " FROM checklist c ORDER BY c.kind"
+    ).fetchall()
+
+
+def get_checklist(conn: sqlite3.Connection, checklist_id: int) -> sqlite3.Row:
+    row = conn.execute("SELECT * FROM checklist WHERE id = ?", (checklist_id,)).fetchone()
+    if row is None:
+        raise LogError(f"No checklist {checklist_id}.")
+    return row
+
+
+def _new_version(conn: sqlite3.Connection, checklist_id: int, version: int | str) -> None:
+    """First write of every edit, in its transaction, after the edit is found valid. Refuses one from an old page."""
+    if not conn.execute(
+        "UPDATE checklist SET version = version + 1 WHERE id = ? AND version = ?", (checklist_id, version)
+    ).rowcount:
+        raise LogError("The checklist has changed since you opened this page. Nothing was saved; look at it again.")
+
+
+def add_checklist_item(
+    conn: sqlite3.Connection, checklist_id: int, version: int | str, text: str, critical: bool
+) -> int:
+    text = _clean(text, "Item")
+    with conn:
+        _, items = checklist_for(conn, get_checklist(conn, checklist_id)["kind"])
+        if text.casefold() in (item["text"].casefold() for item in items):
+            raise LogError(f"'{text}' is already on this checklist.")
+        _new_version(conn, checklist_id, version)
+        cur = conn.execute(
+            "INSERT INTO checklist_item (checklist_id, position, text, critical) VALUES (?, ?, ?, ?)",
+            (checklist_id, max((item["position"] for item in items), default=0) + 1, text, critical),
+        )
+    return int(cur.lastrowid or 0)
+
+
+def change_checklist_item(
+    conn: sqlite3.Connection, checklist_id: int, version: int | str, item_id: int, action: str
+) -> str:
+    """Action: up, down, critical, not-critical or retire. Returns the text of the item."""
+    with conn:
+        _, items = checklist_for(conn, get_checklist(conn, checklist_id)["kind"])
+        at = next((n for n, item in enumerate(items) if item["id"] == item_id), None)
+        if at is None:
+            raise LogError("That item is not on this checklist.")
+        item = items[at]
+        if action in ("up", "down"):
+            to = at - 1 if action == "up" else at + 1
+            if not 0 <= to < len(items):
+                raise LogError("The item cannot move further.")
+            _new_version(conn, checklist_id, version)
+            conn.executemany(
+                "UPDATE checklist_item SET position = ? WHERE id = ?",
+                [(items[to]["position"], item_id), (item["position"], items[to]["id"])],
+            )
+        elif action in ("critical", "not-critical"):
+            critical = action == "critical"
+            if bool(item["critical"]) == critical:
+                raise LogError(f"The item is already {action.replace('-', ' ')}.")
+            _new_version(conn, checklist_id, version)
+            conn.execute("UPDATE checklist_item SET critical = ? WHERE id = ?", (critical, item_id))
+        elif action == "retire":
+            if len(items) == 1:
+                raise LogError("A checklist needs at least one item.")
+            _new_version(conn, checklist_id, version)
+            conn.execute("UPDATE checklist_item SET active = 0 WHERE id = ?", (item_id,))
+        else:
+            raise LogError("Unknown action.")
+    return item["text"]
 
 
 # Inspections
 
 
 def record_inspection(
-    conn: sqlite3.Connection, code: str, inspector: str, answers: dict[int, str], notes: str, now: datetime
+    conn: sqlite3.Connection,
+    code: str,
+    inspector: str,
+    answers: dict[int, str],
+    notes: str,
+    now: datetime,
+    version: int | str | None = None,
 ) -> dict:
     """Save a pre-use check. A failed critical item takes the equipment out of service.
 
     A failed non-critical item opens a defect, or is added to the one already open for that item.
+
+    `version` is the checklist version the answers were given for; a check of an older one is refused.
 
     Returns {"id", "passed", "failed": [texts], "taken_out": bool}.
     """
@@ -301,6 +391,8 @@ def record_inspection(
     _, items = checklist_for(conn, equipment["kind"])
     if not items:
         raise LogError(f"There is no checklist for kind '{equipment['kind']}'. Import one first.")
+    if version is not None and str(version) != str(items[0]["version"]):
+        raise LogError("The checklist has changed since you opened this page. Nothing was saved; answer it again.")
     missing = [item["text"] for item in items if answers.get(item["id"]) not in ANSWERS]
     if missing:
         raise LogError("Answer every item. Missing: " + "; ".join(missing))
@@ -312,8 +404,9 @@ def record_inspection(
     taken_out = bool(critical_failed) and not equipment["out_of_service"]
     with conn:
         cur = conn.execute(
-            "INSERT INTO inspection (equipment_id, inspector, performed_at, passed, notes) VALUES (?, ?, ?, ?, ?)",
-            (equipment["id"], inspector, stamp(now), int(passed), notes),
+            "INSERT INTO inspection (equipment_id, inspector, performed_at, passed, notes, checklist_version)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (equipment["id"], inspector, stamp(now), int(passed), notes, items[0]["version"]),
         )
         conn.executemany(
             "INSERT INTO inspection_answer (inspection_id, item_text, critical, answer, position)"
@@ -573,15 +666,19 @@ def history(conn: sqlite3.Connection, code: str, limit: int = 50) -> list[dict]:
                 "notes": row["closing_notes"],
             }
         )
+    newer = ""
     for row in conn.execute(
         "SELECT * FROM retirement WHERE equipment_id = ? ORDER BY id DESC LIMIT ?", (equipment["id"], limit)
     ):
-        when = row["changed_at"]
+        when = at = row["changed_at"]
+        if len(when) == 10:
+            # Retired before the time was recorded: last of that day, or right before it was reactivated.
+            at = newer if newer[:10] == when else when + " 24"
+        newer = when
         events.append(
             {
                 "when": when[:16],
-                # Without a time (retired before it was recorded) it goes after everything else of that day.
-                "order": (when[:10], when if len(when) > 10 else when + " 24", 2),
+                "order": (when[:10], at, 2 if at == when else 1),
                 "type": "equipment",
                 "who": row["changed_by"],
                 "summary": "retired" if row["retired"] else "reactivated",
@@ -610,12 +707,12 @@ def inspections_csv(conn: sqlite3.Connection, since: date, until: date) -> str:
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(
         ["performed_at", "code", "equipment", "inspector", "passed", "item", "critical", "answer", "notes"]
-        + ["defect", "closed_at", "closed_by", "closing_notes"]
+        + ["defect", "closed_at", "closed_by", "closing_notes", "checklist_version"]
     )
     rows = conn.execute(
         """
         SELECT i.performed_at, e.code, e.name, i.inspector, i.passed, a.item_text, a.critical, a.answer, i.notes,
-            d.id, d.closed_at, d.closed_by, d.closing_notes
+            d.id, d.closed_at, d.closed_by, d.closing_notes, i.checklist_version
         FROM inspection i
         JOIN equipment e ON e.id = i.equipment_id
         JOIN inspection_answer a ON a.inspection_id = i.id
@@ -631,5 +728,6 @@ def inspections_csv(conn: sqlite3.Connection, since: date, until: date) -> str:
             [_cell(v) for v in (row[0], row[1], row[2], row[3], "yes" if row[4] else "no", row[5])]
             + ["yes" if row[6] else "no", row[7], _cell(row[8])]
             + ["" if row[9] is None else "closed" if row[10] else "open", row[10], _cell(row[11]), _cell(row[12])]
+            + [row[13]]
         )
     return out.getvalue()

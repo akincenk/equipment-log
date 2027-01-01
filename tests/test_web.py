@@ -211,3 +211,32 @@ def test_stacked_tables_keep_their_roles_and_the_done_button_its_focus(client):
             tags = re.findall(rf"<{tag}\b[^>]*>", page)
             assert all(f'role="{role}"' in t for t in tags), tags
     assert all('<button id="done-1">' in page for page in (row, stacked[0]))
+
+
+def test_checklist_editor_and_a_check_form_opened_before_the_change(client):
+    add(client)
+    conn = client.app.state.conn
+    forklift = next(c["id"] for c in store.list_checklists(conn) if c["kind"] == "forklift")
+    url = f"/checklists/{forklift}"
+    assert f'<a href="{url}">Forklift pre-use check</a>' in client.get("/checklists").text
+    _, items = store.checklist_for(conn, "forklift")
+    horn = next(i["id"] for i in items if i["text"] == "Horn works")
+    check = {f"item-{i['id']}": "ok" for i in items} | {"inspector": "S-104", "notes": "typed already", "version": "1"}
+
+    r = client.post(f"{url}/items/{horn}", data={"version": "1", "action": "critical"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].endswith(f"#item-{horn}")
+    assert "version 2" in client.get(url).text and "Horn works <strong>(critical)</strong>" in client.get(url).text
+
+    r = client.post("/equipment/FL-03/check", data=check)
+    assert r.status_code == 400 and "The checklist has changed" in r.text
+    assert 'name="version" value="2"' in r.text and "typed already" in r.text and " checked>" not in r.text
+    assert "Check passed." in client.post("/equipment/FL-03/check", data={**check, "version": "2"}).text
+
+    r = client.post(f"{url}/items", data={"version": "1", "text": "<b>Mirrors</b>", "critical": "1"})
+    assert r.status_code == 400 and "&lt;b&gt;Mirrors" in r.text and 'value="1" checked' in r.text
+    r = client.post(f"{url}/items", data={"version": "2", "text": "<b>Mirrors</b>"})
+    assert "Item added." in r.text and "version 3" in r.text and "<b>Mirrors" not in r.text
+    r = client.post(f"{url}/items/{horn}", data={"version": "3", "action": "retire"})
+    assert "Retired: Horn works" in r.text and f'id="item-{horn}"' not in r.text
+    assert client.get("/checklists/99").status_code == 404
+    assert client.post("/checklists/99/items", data={"version": "1", "text": "x"}).status_code == 404
