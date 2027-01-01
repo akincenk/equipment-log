@@ -131,18 +131,29 @@ def edit_equipment(conn: sqlite3.Connection, code: str, name: str, kind: str, lo
         )
 
 
-def retire_equipment(conn: sqlite3.Connection, code: str, today: date) -> None:
+def retire_equipment(conn: sqlite3.Connection, code: str, retired_by: str, now: datetime) -> None:
     equipment = _in_use(conn, code)
-    with conn:
-        conn.execute("UPDATE equipment SET retired_on = ? WHERE id = ?", (today.isoformat(), equipment["id"]))
+    _set_retired(conn, equipment["id"], retired_by, now, True)
 
 
-def reactivate_equipment(conn: sqlite3.Connection, code: str) -> None:
+def reactivate_equipment(conn: sqlite3.Connection, code: str, reactivated_by: str, now: datetime) -> None:
     equipment = get_equipment(conn, code)
     if not equipment["retired_on"]:
         raise LogError(f"{equipment['code']} is not retired.")
+    _set_retired(conn, equipment["id"], reactivated_by, now, False)
+
+
+def _set_retired(conn: sqlite3.Connection, equipment_id: int, changed_by: str, now: datetime, retired: bool) -> None:
+    changed_by = clean_staff(changed_by)
     with conn:
-        conn.execute("UPDATE equipment SET retired_on = NULL WHERE id = ?", (equipment["id"],))
+        conn.execute(
+            "UPDATE equipment SET retired_on = ? WHERE id = ?",
+            (now.date().isoformat() if retired else None, equipment_id),
+        )
+        conn.execute(
+            "INSERT INTO retirement (equipment_id, changed_at, changed_by, retired) VALUES (?, ?, ?, ?)",
+            (equipment_id, stamp(now), changed_by, retired),
+        )
 
 
 def list_equipment(conn: sqlite3.Connection, today: date, query: str = "", retired: bool = False) -> list[dict]:
@@ -488,7 +499,7 @@ def due_list(conn: sqlite3.Connection, today: date, within_days: int | None = 7)
 
 
 def history(conn: sqlite3.Connection, code: str, limit: int = 50) -> list[dict]:
-    """Checks, maintenance, closed defects and times taken out by hand for one piece of equipment, newest first."""
+    """Checks, maintenance, closed defects, times taken out by hand and retirements of one piece, newest first."""
     equipment = get_equipment(conn, code)
     events = []
     for row in conn.execute(
@@ -560,6 +571,21 @@ def history(conn: sqlite3.Connection, code: str, limit: int = 50) -> list[dict]:
                 "who": row["closed_by"],
                 "summary": row["item_text"],
                 "notes": row["closing_notes"],
+            }
+        )
+    for row in conn.execute(
+        "SELECT * FROM retirement WHERE equipment_id = ? ORDER BY id DESC LIMIT ?", (equipment["id"], limit)
+    ):
+        when = row["changed_at"]
+        events.append(
+            {
+                "when": when[:16],
+                # Without a time (retired before it was recorded) it goes after everything else of that day.
+                "order": (when[:10], when if len(when) > 10 else when + " 24", 2),
+                "type": "equipment",
+                "who": row["changed_by"],
+                "summary": "retired" if row["retired"] else "reactivated",
+                "notes": "",
             }
         )
     # Same day: in the order they were entered (same second: the repair after the check that found the fault).

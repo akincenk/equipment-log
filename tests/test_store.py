@@ -277,13 +277,17 @@ def test_retired_equipment_leaves_the_lists_and_keeps_its_records(conn):
     store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Brakes", "Horn"]), "soft, weak", NOW)
     [defect] = store.open_defects(conn, today)
     before = store.history(conn, "FL-03")
-    store.retire_equipment(conn, "fl-03", today)
+    with pytest.raises(store.LogError, match="Staff ID"):
+        store.retire_equipment(conn, "FL-03", "", NOW)
+    store.retire_equipment(conn, "fl-03", "A-001", NOW)
 
     assert [e["code"] for e in store.list_equipment(conn, today)] == ["LD-01"]
     assert [e["code"] for e in store.list_equipment(conn, today, "reach", retired=True)] == ["FL-03"]
     assert store.list_equipment(conn, today, "ladder", retired=True) == []
     assert store.due_list(conn, today, None) == store.open_defects(conn, today) == []
-    assert store.history(conn, "FL-03") == before
+    retired, *rest = store.history(conn, "FL-03")
+    assert rest == before
+    assert (retired["when"], retired["summary"], retired["who"]) == ("2026-11-23 07:30", "retired", "A-001")
     assert "FL-03" in store.inspections_csv(conn, today, today)
     with pytest.raises(store.LogError, match="already exists and is retired"):
         store.add_equipment(conn, "FL-03", "Another", "forklift", "", NOW)
@@ -296,17 +300,43 @@ def test_retired_equipment_leaves_the_lists_and_keeps_its_records(conn):
         lambda: store.add_task(conn, "FL-03", "Another", 30),
         lambda: store.complete_task(conn, task, today, "M-201", "", NOW),
         lambda: store.edit_equipment(conn, "FL-03", "x", "x", ""),
-        lambda: store.retire_equipment(conn, "FL-03", today),
+        lambda: store.retire_equipment(conn, "FL-03", "A-001", NOW),
     ):
         with pytest.raises(store.LogError, match="FL-03 is retired. Reactivate it first."):
             change()
 
     # Back as it was: still out of service, with its task and its open defect.
-    store.reactivate_equipment(conn, "FL-03")
+    with pytest.raises(store.LogError, match="Staff ID"):
+        store.reactivate_equipment(conn, "FL-03", "", NOW)
+    store.reactivate_equipment(conn, "FL-03", "A-002", NOW)
+    assert [(e["summary"], e["who"]) for e in store.history(conn, "FL-03")[:2]] == [
+        ("reactivated", "A-002"), ("retired", "A-001"),
+    ]  # fmt: skip
     assert store.get_equipment(conn, "FL-03")["out_of_service"]
     assert len(store.due_list(conn, today, None)) == len(store.open_defects(conn, today)) == 1
     with pytest.raises(store.LogError, match="not retired"):
-        store.reactivate_equipment(conn, "FL-03")
+        store.reactivate_equipment(conn, "FL-03", "A-001", NOW)
+
+
+def test_upgrade_puts_retired_equipment_in_the_history(tmp_path):
+    conn = connect(tmp_path / "old.db")
+    for number, _, sql in migrations()[:5]:
+        conn.executescript(f"{sql}\nPRAGMA user_version = {number};")
+    conn.executescript("""
+        INSERT INTO equipment (id, code, name, kind, created_at, retired_on) VALUES
+            (1, 'FL-03', 'x', 'x', '2026-11-01', '2026-11-20'), (2, 'LD-01', 'x', 'x', '2026-11-01', NULL);
+        INSERT INTO inspection (equipment_id, inspector, performed_at, passed)
+            VALUES (1, 'S-104', '2026-11-20 07:30:00', 1);
+    """)
+    migrate(conn)
+    store.reactivate_equipment(conn, "FL-03", "A-001", NOW)
+    assert [(e["when"], e["summary"], e["who"]) for e in store.history(conn, "FL-03")] == [
+        ("2026-11-23 07:30", "reactivated", "A-001"),
+        ("2026-11-20", "retired", ""),
+        ("2026-11-20 07:30", "passed", "S-104"),
+    ]
+    assert store.history(conn, "LD-01") == []
+    conn.close()
 
 
 def test_codes_are_case_insensitive(conn):

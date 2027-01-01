@@ -10,7 +10,10 @@
   <p>It is not on the start page or in the lists. Its history stays here and in the export.</p>
   {% if e.out_of_service %}<p class="out">It was out of service: {{ e.out_of_service_reason }}</p>{% endif %}
   {% if can("admin") %}
-  <form method="post" action="/equipment/{{ e.code|urlencode }}/reactivate"><button>Reactivate</button></form>
+  <form method="post" action="/equipment/{{ e.code|urlencode }}/reactivate" class="stack">
+    {% if not user %}<label>Staff ID <input name="reactivated_by" required maxlength="20" placeholder="A-001"></label>{% endif %}
+    <button>Reactivate</button>
+  </form>
   {% endif %}
 </section>
 {% elif e.out_of_service %}
@@ -51,6 +54,7 @@
   </form>
   <form method="post" action="/equipment/{{ e.code|urlencode }}/retire" class="stack">
     <p>Retire equipment that has left the site. Its history is kept and it can be reactivated.</p>
+    {% if not user %}<label>Staff ID <input name="retired_by" required maxlength="20" placeholder="A-001"></label>{% endif %}
     <button>Retire {{ e.code }}</button>
   </form>
 </details>
