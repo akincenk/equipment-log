@@ -270,7 +270,8 @@ def import_checklists(conn: sqlite3.Connection, data: dict) -> list[str]:
             if current:
                 conn.execute("UPDATE checklist SET version = version + 1 WHERE kind = ?", (kind,))
             checklist_id = conn.execute("SELECT id FROM checklist WHERE kind = ?", (kind,)).fetchone()[0]
-            conn.execute("DELETE FROM checklist_item WHERE checklist_id = ?", (checklist_id,))
+            # Not deleted: SQLite would give their ids to new items, and an open check form would answer those.
+            conn.execute("UPDATE checklist_item SET active = 0 WHERE checklist_id = ?", (checklist_id,))
             conn.executemany(
                 "INSERT INTO checklist_item (checklist_id, position, text, critical) VALUES (?, ?, ?, ?)",
                 [(checklist_id, pos, text, int(crit)) for pos, (text, crit) in enumerate(parsed, 1)],
@@ -305,14 +306,12 @@ def get_checklist(conn: sqlite3.Connection, checklist_id: int) -> sqlite3.Row:
     return row
 
 
-def _new_version(conn: sqlite3.Connection, checklist_id: int, version: int | str) -> list[sqlite3.Row]:
-    """First step of every edit, in its transaction: refuse one made on an old page. Returns the items in use."""
-    checklist = get_checklist(conn, checklist_id)
+def _new_version(conn: sqlite3.Connection, checklist_id: int, version: int | str) -> None:
+    """First write of every edit, in its transaction, after the edit is found valid. Refuses one from an old page."""
     if not conn.execute(
         "UPDATE checklist SET version = version + 1 WHERE id = ? AND version = ?", (checklist_id, version)
     ).rowcount:
         raise LogError("The checklist has changed since you opened this page. Nothing was saved; look at it again.")
-    return checklist_for(conn, checklist["kind"])[1]
 
 
 def add_checklist_item(
@@ -320,9 +319,10 @@ def add_checklist_item(
 ) -> int:
     text = _clean(text, "Item")
     with conn:
-        items = _new_version(conn, checklist_id, version)
+        _, items = checklist_for(conn, get_checklist(conn, checklist_id)["kind"])
         if text.casefold() in (item["text"].casefold() for item in items):
             raise LogError(f"'{text}' is already on this checklist.")
+        _new_version(conn, checklist_id, version)
         cur = conn.execute(
             "INSERT INTO checklist_item (checklist_id, position, text, critical) VALUES (?, ?, ?, ?)",
             (checklist_id, max((item["position"] for item in items), default=0) + 1, text, critical),
@@ -335,7 +335,7 @@ def change_checklist_item(
 ) -> str:
     """Action: up, down, critical, not-critical or retire. Returns the text of the item."""
     with conn:
-        items = _new_version(conn, checklist_id, version)
+        _, items = checklist_for(conn, get_checklist(conn, checklist_id)["kind"])
         at = next((n for n, item in enumerate(items) if item["id"] == item_id), None)
         if at is None:
             raise LogError("That item is not on this checklist.")
@@ -344,6 +344,7 @@ def change_checklist_item(
             to = at - 1 if action == "up" else at + 1
             if not 0 <= to < len(items):
                 raise LogError("The item cannot move further.")
+            _new_version(conn, checklist_id, version)
             conn.executemany(
                 "UPDATE checklist_item SET position = ? WHERE id = ?",
                 [(items[to]["position"], item_id), (item["position"], items[to]["id"])],
@@ -352,10 +353,12 @@ def change_checklist_item(
             critical = action == "critical"
             if bool(item["critical"]) == critical:
                 raise LogError(f"The item is already {action.replace('-', ' ')}.")
+            _new_version(conn, checklist_id, version)
             conn.execute("UPDATE checklist_item SET critical = ? WHERE id = ?", (critical, item_id))
         elif action == "retire":
             if len(items) == 1:
                 raise LogError("A checklist needs at least one item.")
+            _new_version(conn, checklist_id, version)
             conn.execute("UPDATE checklist_item SET active = 0 WHERE id = ?", (item_id,))
         else:
             raise LogError("Unknown action.")
@@ -663,15 +666,19 @@ def history(conn: sqlite3.Connection, code: str, limit: int = 50) -> list[dict]:
                 "notes": row["closing_notes"],
             }
         )
+    newer = ""
     for row in conn.execute(
         "SELECT * FROM retirement WHERE equipment_id = ? ORDER BY id DESC LIMIT ?", (equipment["id"], limit)
     ):
-        when = row["changed_at"]
+        when = at = row["changed_at"]
+        if len(when) == 10:
+            # Retired before the time was recorded: last of that day, or right before it was reactivated.
+            at = newer if newer[:10] == when else when + " 24"
+        newer = when
         events.append(
             {
                 "when": when[:16],
-                # Without a time (retired before it was recorded) it goes after everything else of that day.
-                "order": (when[:10], when if len(when) > 10 else when + " 24", 2),
+                "order": (when[:10], at, 2 if at == when else 1),
                 "type": "equipment",
                 "who": row["changed_by"],
                 "summary": "retired" if row["retired"] else "reactivated",

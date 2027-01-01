@@ -466,3 +466,41 @@ def test_upgrade_gives_checklists_version_1_and_old_checks_none(tmp_path):
     rows = store.inspections_csv(conn, date(2026, 11, 22), NOW.date()).splitlines()
     assert [r.rpartition(",")[2] for r in rows] == ["checklist_version", "", "1"]
     conn.close()
+
+
+def test_import_never_gives_an_old_item_id_to_another_item(conn):
+    """A check form can be open, without a version if it is from an older release, while the items are replaced."""
+
+    def load(kind, *items):
+        store.import_checklists(conn, {"checklists": {kind: {"title": kind, "items": list(items)}}})
+        return {i["id"]: "ok" for i in store.checklist_for(conn, kind)[1]}
+
+    store.add_equipment(conn, "CT-01", "Cart 1", "cart", "", NOW)
+    old_form = load("cart", "Horn works", "Brakes hold")
+    assert not old_form.keys() & load("cart", "Brakes hold", "Horn works").keys()
+    assert not old_form.keys() & load("trolley", "Wheels").keys()
+    with pytest.raises(store.LogError, match="Answer every item"):
+        store.record_inspection(conn, "CT-01", "S-104", old_form, "", NOW)
+
+
+def test_refused_edit_writes_nothing(conn):
+    """Other requests read through the same connection, so they would see a version that is rolled back later."""
+    ladder = store.checklist_for(conn, "ladder")[1]
+    checklist = next(c["id"] for c in store.list_checklists(conn) if c["kind"] == "ladder")
+    before = conn.total_changes
+    with pytest.raises(store.LogError, match="cannot move"):
+        store.change_checklist_item(conn, checklist, 1, ladder[0]["id"], "up")
+    with pytest.raises(store.LogError, match="already on"):
+        store.add_checklist_item(conn, checklist, 1, ladder[0]["text"], False)
+    assert conn.total_changes == before
+
+
+def test_retired_without_a_time_and_reactivated_on_the_same_day(conn):
+    store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03"), "", NOW)
+    with conn:  # as migration 0006 copies it
+        conn.execute("UPDATE equipment SET retired_on = '2026-11-23' WHERE code = 'FL-03'")
+        conn.execute("INSERT INTO retirement (equipment_id, changed_at, changed_by, retired)"
+                     " SELECT id, retired_on, '', 1 FROM equipment WHERE code = 'FL-03'")  # fmt: skip
+    store.reactivate_equipment(conn, "FL-03", "A-001", datetime(2026, 11, 23, 15, 0))
+    store.record_inspection(conn, "FL-03", "S-105", answers(conn, "FL-03"), "", datetime(2026, 11, 23, 16, 0))
+    assert [e["summary"] for e in store.history(conn, "FL-03")] == ["passed", "reactivated", "retired", "passed"]
