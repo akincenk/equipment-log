@@ -91,7 +91,7 @@ def test_role_boundaries(site, route, staff_id):
     if route.endswith("/return"):
         store.take_out_of_service(conn, "FL-03", "S-104", "Oil leak", NOW)
     if route.endswith("/reactivate"):
-        store.retire_equipment(conn, "FL-03", NOW.date())
+        store.retire_equipment(conn, "FL-03", "A-001", NOW)
     if route.endswith("/close"):
         store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Horn"]), "horn weak", NOW)
     client = client_for(site, staff_id)
@@ -128,11 +128,15 @@ def test_records_take_the_staff_id_from_the_session(site):
     maintenance.post("/equipment/FL-03/out", data={"reason": "Oil leak", "taken_out_by": "S-104"})
     store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03", ["Horn"]), "horn weak", NOW)
     maintenance.post("/equipment/FL-03/defects/1/close", data={"notes": "New horn", "closed_by": "S-104"})
+    admin = client_for(site, "A-001")
+    admin.post("/equipment/FL-03/retire", data={"retired_by": "S-104"})
+    admin.post("/equipment/FL-03/reactivate", data={"reactivated_by": "S-104"})
     assert {(e["type"], e["who"]) for e in store.history(conn, "FL-03")} == {
         ("check", "S-104"),
         ("maintenance", "M-201"),
         ("taken out of service", "M-201"),
         ("defect closed", "M-201"),
+        ("equipment", "A-001"),
     }
 
 

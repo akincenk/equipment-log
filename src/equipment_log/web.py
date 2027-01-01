@@ -208,16 +208,18 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
 
     @app.post("/equipment/{code}/retire", dependencies=[_need("admin")])
     async def equipment_retire(request: Request, code: str):
+        form = await request.form()
         try:
-            store.retire_equipment(conn, code, today())
+            store.retire_equipment(conn, code, _staff(request, form, "retired_by"), clock())
         except store.LogError as exc:
             return _form_error(request, code, exc)
         return back(f"/equipment/{quote(code)}", f"{code} is retired.")
 
     @app.post("/equipment/{code}/reactivate", dependencies=[_need("admin")])
     async def equipment_reactivate(request: Request, code: str):
+        form = await request.form()
         try:
-            store.reactivate_equipment(conn, code)
+            store.reactivate_equipment(conn, code, _staff(request, form, "reactivated_by"), clock())
         except store.LogError as exc:
             return _form_error(request, code, exc)
         return back(f"/equipment/{quote(code)}", f"{code} is in use again.")

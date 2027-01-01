@@ -94,6 +94,9 @@ def test_edit_retire_and_reactivate(client):
 
     client.post("/equipment/FL-03/tasks", data={"title": "Service", "interval_days": "30"})
     r = client.post("/equipment/FL-03/retire")
+    assert r.status_code == 400 and "Staff ID must be" in r.text
+    r = client.post("/equipment/FL-03/retire", data={"retired_by": "A-001"})
+    assert "<td>equipment: retired</td><td>A-001</td>" in r.text
     assert "Retired on 2026-11-23" in r.text and "Pre-use check" not in r.text and "Take out of" not in r.text
     assert "FL-03" not in client.get("/").text and "/equipment/FL-03" not in client.get("/equipment").text
     assert "This equipment is retired." in client.get("/equipment/FL-03/check").text
@@ -105,7 +108,7 @@ def test_edit_retire_and_reactivate(client):
     r = client.post("/tasks/1/done", data={"code": "FL-03", "done_by": "M-201"}, headers={"HX-Request": "true"})
     assert r.status_code == 404 and r.headers["HX-Refresh"] == "true"
 
-    assert "In service." in client.post("/equipment/FL-03/reactivate").text
+    assert "In service." in client.post("/equipment/FL-03/reactivate", data={"reactivated_by": "A-001"}).text
     assert "Check FL-03" in client.get("/").text
 
 
