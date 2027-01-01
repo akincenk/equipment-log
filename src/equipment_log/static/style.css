@@ -18,6 +18,7 @@ fieldset { border: 1px solid #ccc; }
 input, textarea, button { font: inherit; padding: 0.35rem; min-height: 3rem; box-sizing: border-box; }
 input, textarea { border: 1px solid #767676; }
 summary { padding: 0.8rem 0; }
+.items li { border-bottom: 1px solid #ccc; padding: 0.5rem 0; }
 fieldset { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .choice { display: flex; align-items: center; gap: 0.5rem; flex: 1 0 auto; min-height: 3rem; padding: 0 0.75rem; border: 1px solid #767676; }
 .choice input { min-height: 0; width: 1.5rem; height: 1.5rem; margin: 0; }

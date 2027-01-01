@@ -8,9 +8,10 @@
 {% elif not items %}
 <p>No checklist for kind "{{ e.kind }}". Import one with <code>equipment-log checklists FILE.toml</code>.</p>
 {% else %}
-<h2>{{ title }}</h2>
+<h2>{{ title }}, version {{ items[0].version }}</h2>
 <p>Items marked <strong>critical</strong> take the equipment out of service when they fail.</p>
 <form method="post" action="/equipment/{{ e.code|urlencode }}/check" class="stack">
+  <input type="hidden" name="version" value="{{ items[0].version }}">
   {% if not user %}<label>Staff ID <input name="inspector" required maxlength="20" placeholder="S-104" value="{{ form.inspector if form else '' }}"></label>{% endif %}
   {% for item in items %}
   <fieldset>

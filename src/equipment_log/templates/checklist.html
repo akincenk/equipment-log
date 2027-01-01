@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ c.title }}{% endblock %}
+{% block content %}
+<h1>{{ c.title }}</h1>
+<p>For kind "{{ c.kind }}", version {{ c.version }}. Every change makes a new version. Past checks keep the items they were answered with.</p>
+<ol class="items">
+  {% for item in items %}
+  <li id="item-{{ item.id }}">
+    {{ item.text }}{% if item.critical %} <strong>(critical)</strong>{% endif %}
+    <form method="post" action="/checklists/{{ c.id }}/items/{{ item.id }}" class="inline">
+      <input type="hidden" name="version" value="{{ c.version }}">
+      {% if not loop.first %}<button name="action" value="up" aria-label="Move up: {{ item.text }}">Move up</button>{% endif %}
+      {% if not loop.last %}<button name="action" value="down" aria-label="Move down: {{ item.text }}">Move down</button>{% endif %}
+      {% if item.critical %}<button name="action" value="not-critical" aria-label="Make not critical: {{ item.text }}">Make not critical</button>
+      {% else %}<button name="action" value="critical" aria-label="Make critical: {{ item.text }}">Make critical</button>{% endif %}
+      {% if items|length > 1 %}<button name="action" value="retire" aria-label="Retire: {{ item.text }}">Retire</button>{% endif %}
+    </form>
+  </li>
+  {% endfor %}
+</ol>
+
+<h2>Add an item</h2>
+<form method="post" action="/checklists/{{ c.id }}/items" class="stack">
+  <input type="hidden" name="version" value="{{ c.version }}">
+  <label>Item <input name="text" required maxlength="200" placeholder="Horn works" value="{{ form.text if form else '' }}"></label>
+  <label class="choice"><input type="checkbox" name="critical" value="1"{% if form and form.critical %} checked{% endif %}> Critical: a fail takes the equipment out of service</label>
+  <button>Add item</button>
+</form>
+{% endblock %}

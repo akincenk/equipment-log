@@ -382,3 +382,87 @@ def test_find_task_by_title(conn):
                      " FROM maintenance_task WHERE id = ?", (task,))  # fmt: skip
     with pytest.raises(store.LogError, match="2 tasks called"):
         store.find_task(conn, "FL-03", "Thorough examination")
+
+
+def test_checklist_editor_makes_a_version_per_change(conn):
+    def state():
+        _, items = store.checklist_for(conn, "ladder")
+        return items[0]["version"], [(i["text"][:5], i["critical"]) for i in items]
+
+    [ladder] = [c["id"] for c in store.list_checklists(conn) if c["kind"] == "ladder"]
+    first = [("Rails", 1), ("Feet ", 1), ("Handr", 1), ("Steps", 0), ("Label", 0)]
+    assert state() == (1, first)
+    ids = [i["id"] for i in store.checklist_for(conn, "ladder")[1]]
+    store.change_checklist_item(conn, ladder, 1, ids[4], "up")
+    store.change_checklist_item(conn, ladder, 2, ids[4], "critical")
+    assert store.change_checklist_item(conn, ladder, 3, ids[1], "retire").startswith("Feet")
+    store.change_checklist_item(conn, ladder, 4, ids[0], "down")
+    store.add_checklist_item(conn, ladder, 5, " Spreader locks ", True)
+    edited = [("Handr", 1), ("Rails", 1), ("Label", 1), ("Steps", 0), ("Sprea", 1)]
+    assert state() == (6, edited)
+
+    # Refused, and the version stays.
+    forklift = store.checklist_for(conn, "forklift")[1][0]["id"]
+    for version, item, action, message in [
+        (5, ids[0], "up", "has changed since"),
+        ("", ids[0], "up", "has changed since"),
+        (6, ids[2], "up", "cannot move"),
+        (6, ids[0], "critical", "already critical"),
+        (6, ids[1], "up", "not on this checklist"),
+        (6, forklift, "up", "not on this checklist"),
+        (6, ids[0], "delete", "Unknown action"),
+    ]:
+        with pytest.raises(store.LogError, match=message):
+            store.change_checklist_item(conn, ladder, version, item, action)
+    for text, message in [(" ", "Item is required"), ("spreader LOCKS", "already on this checklist")]:
+        with pytest.raises(store.LogError, match=message):
+            store.add_checklist_item(conn, ladder, 6, text, False)
+    with pytest.raises(store.LogError, match="No checklist 99"):
+        store.add_checklist_item(conn, 99, 1, "x", False)
+    assert state() == (6, edited)
+
+    store.record_inspection(conn, "LD-01", "S-104", answers(conn, "LD-01"), "", NOW, version=6)
+    rows = store.inspections_csv(conn, NOW.date(), NOW.date()).splitlines()
+    assert rows[0].endswith(",checklist_version") and len(rows) == 6 and all(r.endswith(",6") for r in rows[1:])
+
+
+def test_last_checklist_item_cannot_be_retired(conn):
+    store.import_checklists(conn, {"checklists": {"cart": {"title": "Cart", "items": ["Wheels"]}}})
+    [item] = store.checklist_for(conn, "cart")[1]
+    cart = next(c["id"] for c in store.list_checklists(conn) if c["kind"] == "cart")
+    with pytest.raises(store.LogError, match="at least one item"):
+        store.change_checklist_item(conn, cart, 1, item["id"], "retire")
+
+
+def test_import_makes_a_new_version_only_when_items_differ(conn):
+    def load(title, *items):
+        store.import_checklists(conn, {"checklists": {"cart": {"title": title, "items": list(items)}}})
+        title, rows = store.checklist_for(conn, "cart")
+        return title, rows[0]["version"], [r["id"] for r in rows]
+
+    first = load("Cart", "Wheels", "Brake")
+    assert first[:2] == ("Cart", 1)
+    assert load("Cart check", "Wheels", "Brake") == ("Cart check", 1, first[2])  # the open check forms stay valid
+    assert load("Cart", "Brake", "Wheels")[1] == 2
+    assert load("Cart", {"text": "Brake", "critical": True}, "Wheels")[1] == 3
+    assert load("Cart", "Brake")[1] == 4
+
+
+def test_upgrade_gives_checklists_version_1_and_old_checks_none(tmp_path):
+    conn = connect(tmp_path / "old.db")
+    for number, _, sql in migrations()[:6]:
+        conn.executescript(f"{sql}\nPRAGMA user_version = {number};")
+    conn.executescript("""
+        INSERT INTO equipment (id, code, name, kind, created_at) VALUES (1, 'FL-03', 'x', 'x', '2026-11-01');
+        INSERT INTO checklist (id, kind, title) VALUES (1, 'x', 'X');
+        INSERT INTO checklist_item (checklist_id, position, text) VALUES (1, 1, 'Horn');
+        INSERT INTO inspection (id, equipment_id, inspector, performed_at, passed)
+            VALUES (1, 1, 'S-104', '2026-11-22 07:30:00', 1);
+        INSERT INTO inspection_answer (inspection_id, item_text, critical, answer, position)
+            VALUES (1, 'Horn', 0, 'ok', 1);
+    """)
+    migrate(conn)
+    store.record_inspection(conn, "FL-03", "S-104", answers(conn, "FL-03"), "", NOW)
+    rows = store.inspections_csv(conn, date(2026, 11, 22), NOW.date()).splitlines()
+    assert [r.rpartition(",")[2] for r in rows] == ["checklist_version", "", "1"]
+    conn.close()

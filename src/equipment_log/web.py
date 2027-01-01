@@ -68,8 +68,8 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
         context["can"] = lambda role: user is None or accounts.allowed(user["role"], role)
         return templates.TemplateResponse(request, name, context, status_code=status_code)
 
-    def back(path: str, message: str) -> RedirectResponse:
-        return RedirectResponse(f"{path}?msg={quote(message)}", status_code=303)
+    def back(path: str, message: str, anchor: str = "") -> RedirectResponse:
+        return RedirectResponse(f"{path}?msg={quote(message)}" + (f"#{anchor}" if anchor else ""), status_code=303)
 
     @app.middleware("http")
     async def csrf_guard(request: Request, call_next):
@@ -246,10 +246,18 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
                 answers[int(key[5:])] = value
         try:
             result = store.record_inspection(
-                conn, code, _staff(request, form, "inspector"), answers, form.get("notes", ""), clock()
+                conn,
+                code,
+                _staff(request, form, "inspector"),
+                answers,
+                form.get("notes", ""),
+                clock(),
+                form.get("version"),
             )
         except store.LogError as exc:
             title, items = store.checklist_for(conn, equipment["kind"])
+            if items and form.get("version") not in (None, str(items[0]["version"])):
+                answers = {}  # an item can have another text or meaning now
             return page(
                 request, "check.html", 400, e=equipment, title=title, items=items, answers=answers, form=form,
                 error=str(exc),
@@ -338,6 +346,45 @@ def create_app(db_path: str | Path, clock: Callable[[], datetime] = datetime.now
             # For example retired while this page was open: reload it, or the button would seem to do nothing.
             return PlainTextResponse("No such task for this equipment.", 404, headers={"HX-Refresh": "true"})
         return page(request, "_task_row.html", t=task, code=code, today=today(), error=error)
+
+    def checklist_page(request: Request, checklist_id: int, status_code: int = 200, **context) -> Response:
+        try:
+            checklist = store.get_checklist(conn, checklist_id)
+        except store.LogError as exc:
+            return PlainTextResponse(str(exc), status_code=404)
+        _, items = store.checklist_for(conn, checklist["kind"])
+        return page(request, "checklist.html", status_code, c=checklist, items=items, **context)
+
+    @app.get("/checklists", response_class=HTMLResponse, dependencies=[_need("admin")])
+    def checklist_list(request: Request):
+        return page(request, "checklists.html", rows=store.list_checklists(conn))
+
+    @app.get("/checklists/{checklist_id}", response_class=HTMLResponse, dependencies=[_need("admin")])
+    def checklist_detail(request: Request, checklist_id: int):
+        return checklist_page(request, checklist_id)
+
+    @app.post("/checklists/{checklist_id}/items", dependencies=[_need("admin")])
+    async def checklist_item_add(request: Request, checklist_id: int):
+        form = await request.form()
+        try:
+            item_id = store.add_checklist_item(
+                conn, checklist_id, form.get("version", ""), form.get("text", ""), bool(form.get("critical"))
+            )
+        except store.LogError as exc:
+            return checklist_page(request, checklist_id, 400, error=str(exc), form=form)
+        return back(f"/checklists/{checklist_id}", "Item added.", f"item-{item_id}")
+
+    @app.post("/checklists/{checklist_id}/items/{item_id}", dependencies=[_need("admin")])
+    async def checklist_item_change(request: Request, checklist_id: int, item_id: int):
+        form = await request.form()
+        action = form.get("action", "")
+        try:
+            text = store.change_checklist_item(conn, checklist_id, form.get("version", ""), item_id, action)
+        except store.LogError as exc:
+            return checklist_page(request, checklist_id, 400, error=str(exc))
+        if action == "retire":
+            return back(f"/checklists/{checklist_id}", f"Retired: {text}")
+        return back(f"/checklists/{checklist_id}", f"Changed: {text}", f"item-{item_id}")
 
     def _form_error(request: Request, code: str, exc: Exception) -> Response:
         try:

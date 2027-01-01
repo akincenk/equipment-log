@@ -13,6 +13,7 @@
     <nav aria-label="Main">
       <a href="/">Today</a>
       <a href="/equipment">Equipment</a>
+      {% if can("admin") %}<a href="/checklists">Checklists</a>{% endif %}
       <a href="/export.csv">Export checks (CSV)</a>
     </nav>
     {% if user %}
@@ -25,7 +26,7 @@
   <main>
     {% if message %}<p class="message" role="status">{{ message }}</p>{% endif %}
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-    {% block content %}{% endblock %}
+    {% block content %}<h1>Not allowed</h1>{% endblock %}
   </main>
 </body>
 </html>
